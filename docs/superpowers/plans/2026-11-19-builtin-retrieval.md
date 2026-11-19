@@ -159,7 +159,7 @@ The picker provides a transport precedent, not the injection site. `$R/src/patch
 
 The user accepted the lead's recommendations on all three open questions.
 
-1. The supported Node 22 floor rises to 22.16.0, but only after the Phase 0 minimum-version test passes on a real 22.16.0 binary.
+1. Leverframe moves to the latest Node LTS, v26.13.1 (Lithium, a security release from 2026-11-10), because of security fixes. The engine floor becomes `>=26.13.1` after the Phase 0 FTS5 test passes on that binary. Both machines run v24.22.2 today, which predates the November security releases.
 2. Outside a Git workspace, the first release indexes only files that the agent has successfully read or written.
 3. The lead stops after a small balanced pilot and reviews packet quality with the user before the 30-pair cost study.
 
