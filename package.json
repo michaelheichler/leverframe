@@ -56,6 +56,7 @@
     "@ai-sdk/provider": "4.0.3",
     "@ai-sdk/provider-utils": "5.0.7",
     "@clack/prompts": "0.9.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "ai": "7.0.22",
     "https-proxy-agent": "9.1.0",
     "ipaddr.js": "2.4.0",
