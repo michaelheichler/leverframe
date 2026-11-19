@@ -108,7 +108,7 @@ export function createChatGptPlanFetch(
   diagnostics?: ChatGptPlanCacheDiagnostics,
   profile: ChatGptPlanModelProfile = { clientVersion: CODEX_CLIENT_VERSION, responsesLite: false },
 ): typeof fetch {
-  const appendOnlyTools = process.env['LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS'] === '1' ? createAppendOnlyTools() : undefined;
+  const appendOnlyTools = process.env['LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS'] === '0' ? undefined : createAppendOnlyTools();
   const policies: RequestPolicies = { appendOnlyTools, diagnostics, profile };
   const turnStates = createTurnStateStore();
   const send = retryTransientAuth(fetchImpl ?? ((url, request) => globalThis.fetch(url, request)));

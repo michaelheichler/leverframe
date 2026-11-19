@@ -47,7 +47,7 @@ A choice marked [inferred] is reasoning from the cited facts and has no direct m
 | --- | --- | --- | --- |
 | Anthropic Messages (passthrough) | Present in `tools` from request one and byte-stable. Deferred loading is also safe here because a discovered tool arrives as a `tool_reference` block. | `tool_result` at the end of the conversation. The moving message breakpoint writes it once. | R1 §3, R1 §5 |
 | OpenCode Go DeepSeek (translated) | Must be in `tools` from request one. `resolveUpstreamTools` in `src/tool-search.ts` adds a deferred tool to the upstream `tools` array only after a reference, and `tests/retrieval-prefix.test.ts` asserts that growth. A grown tool block changes every later prefix unit [inferred from the unit rule]. | Tool message after the last model output. | R1 §4, R1 §5 |
-| ChatGPT plan through the Codex backend | In the `claude_code` namespace from request one. Any other late tool needs append-only `additional_tools`, which is still opt-in through `LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS=1`. | `function_call_output` at the end. Never in `instructions` and never in the first developer message. | R1 §2.1, R1 §5, R1 §7 (27 of 32 tool-list changes read zero) |
+| ChatGPT plan through the Codex backend | In the `claude_code` namespace from request one. Any other late tool needs append-only `additional_tools`, which is on by default since November 19, 2026 (`LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS=0` turns it off). | `function_call_output` at the end. Never in `instructions` and never in the first developer message. | R1 §2.1, R1 §5, R1 §7 (27 of 32 tool-list changes read zero) |
 
 These rules hold for every route and every arm.
 

@@ -5,14 +5,20 @@ import { upstreamResponsesStream } from './fixtures/chatgpt-plan-responses.js';
 
 const sessionKey = `relay-session-${'a'.repeat(32)}`;
 const schema = { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } as const;
+const appendOnlySwitch = 'LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS';
+
+type ToolNamespace = { tools: Array<{ name: string }> };
+type InputItem = { type?: string; tools?: ToolNamespace[] };
+const namesIn = (namespaces: ToolNamespace[]) => namespaces.flatMap(namespace => namespace.tools.map(({ name }) => name));
+const additionalToolsItems = (input: InputItem[]) => input.filter(item => item.type === 'additional_tools');
 
 afterEach(() => vi.unstubAllEnvs());
 
-async function openPlanSession() {
+async function openPlanSession({ modelId = 'gpt-6.2-astra', useResponsesLite = false } = {}) {
   const fetchUpstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => upstreamResponsesStream());
   const model = await createBuiltinOpenAiModel({
-    npm: '@ai-sdk/openai', modelId: 'gpt-6.2-astra', apiKey: 'fixture-token',
-    authType: 'oauth', providerId: 'openai-chatgpt-plan', fetch: fetchUpstream,
+    npm: '@ai-sdk/openai', modelId, apiKey: 'fixture-token',
+    authType: 'oauth', providerId: 'openai-chatgpt-plan', useResponsesLite, fetch: fetchUpstream,
   }, true);
   return {
     turn: (messages: ModelMessage[], toolNames: string[], key = sessionKey, inputSchema: Parameters<typeof jsonSchema>[0] = schema) => streamText({
@@ -42,8 +48,8 @@ function reportHistory() {
   return { initial, discovery, followup };
 }
 
-it('appends and replays a newly available local tool at its original input boundary', async () => {
-  vi.stubEnv('LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS', '1');
+it('appends and replays a newly available local tool at its original input boundary by default', async () => {
+  vi.stubEnv(appendOnlySwitch, undefined);
   const session = await openPlanSession();
   const { initial, discovery, followup } = reportHistory();
   await session.turn(initial, ['Read']);
@@ -75,7 +81,46 @@ it('appends and replays a newly available local tool at its original input bound
 });
 
 it.each([
-  { scope: 'the flag is off', flag: '0', firstKey: sessionKey, nextKey: sessionKey },
+  { setting: 'unset', flag: undefined, topLevelTools: ['Read'], appendedDeclarations: [['Write']] },
+  { setting: 'false', flag: 'false', topLevelTools: ['Read'], appendedDeclarations: [['Write']] },
+  { setting: 'empty', flag: '', topLevelTools: ['Read'], appendedDeclarations: [['Write']] },
+  { setting: '0', flag: '0', topLevelTools: ['Read', 'Write'], appendedDeclarations: [] },
+])('declares a tool that appears mid-session per the append-only switch when it is $setting', async ({
+  flag, topLevelTools, appendedDeclarations,
+}) => {
+  vi.stubEnv(appendOnlySwitch, flag);
+  const session = await openPlanSession();
+  const { initial, discovery } = reportHistory();
+  await session.turn(initial, ['Read']);
+  await session.turn(discovery, ['Read', 'Write']);
+
+  const [first, second] = (await session.requests()).map(request => request.body);
+  expect(namesIn(first.tools)).toEqual(['Read']);
+  expect(namesIn(second.tools)).toEqual(topLevelTools);
+  expect(additionalToolsItems(second.input).map(item => namesIn(item.tools ?? []))).toEqual(appendedDeclarations);
+  expect(second.input.slice(0, first.input.length)).toEqual(first.input);
+});
+
+it('keeps the leading Responses Lite tools item byte-identical and replays a later declaration by default', async () => {
+  vi.stubEnv(appendOnlySwitch, undefined);
+  const session = await openPlanSession({ modelId: 'gpt-6.2-luna', useResponsesLite: true });
+  const { initial, discovery, followup } = reportHistory();
+  await session.turn(initial, ['Read']);
+  await session.turn(discovery, ['Read', 'Write']);
+  await session.turn(followup, ['Read', 'Write']);
+
+  const [first, second, third] = (await session.requests()).map(request => request.body);
+  expect([first.tools, second.tools, third.tools]).toEqual([undefined, undefined, undefined]);
+  expect(first.input[0]).toMatchObject({ type: 'additional_tools', id: expect.stringMatching(/^at_/) });
+  expect(namesIn(first.input[0].tools)).toEqual(['Read']);
+  expect([JSON.stringify(second.input[0]), JSON.stringify(third.input[0])])
+    .toEqual([JSON.stringify(first.input[0]), JSON.stringify(first.input[0])]);
+  expect(second.input.at(-1)).toMatchObject({ type: 'additional_tools' });
+  expect(namesIn(second.input.at(-1).tools)).toEqual(['Write']);
+  expect(JSON.stringify(third.input.slice(0, second.input.length))).toBe(JSON.stringify(second.input));
+});
+
+it.each([
   {
     scope: 'the next turn belongs to a different session', flag: '1',
     firstKey: sessionKey, nextKey: `relay-session-${'b'.repeat(32)}`,

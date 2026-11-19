@@ -13,6 +13,7 @@ This changelog records notable changes to Leverframe.
 - Append-only tool declarations, cache diagnostics and turn state now track each Claude Code conversation separately, so parallel subagents no longer reset each other.
 - ChatGPT plan requests identify as Codex client version 0.170.0 or the higher catalog minimum, through `version` and a Codex-shaped `user-agent`. Model discovery sends the same `client_version`. OpenAI admits GPT-6.2 only for Codex CLI 0.166.0 or later.
 - Catalog models with `use_responses_lite` get the Responses Lite header and send their tools in a byte-stable leading `additional_tools` input item, as Codex does.
+- Append-only tool declarations are now the default on GPT-6.2 ChatGPT plan requests. A tool added mid-session goes into an `additional_tools` item at the end of the input instead of rewriting the tool list, which broke the cached prefix (27 of 32 tool-list changes read zero cache on November 19). Set `LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS=0` to turn it off.
 - ChatGPT plan requests retry an HTTP 401 that wraps an upstream 5xx or rate limit, at most twice, with the same body.
 
 ### Removed
