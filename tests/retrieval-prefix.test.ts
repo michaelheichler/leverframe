@@ -42,7 +42,7 @@ const search = { name: 'ToolSearch', description: 'Find a deferred tool', input_
 const routes = [
   {
     id: 'gpt-6.2-astra', providerId: 'openai-chatgpt-plan', authType: 'oauth', npm: '@ai-sdk/openai',
-    url: 'https://api.openai.com/v1/responses', historyField: 'input', toolOutputSelector: { type: 'function_call_output', call_id: 'read-1' },
+    url: 'https://chatgpt.com/backend-api/codex/responses', historyField: 'input', toolOutputSelector: { type: 'function_call_output', call_id: 'read-1' },
   },
   {
     id: 'fixture-chat-model', providerId: 'fixture-compatible', authType: 'api', npm: '@ai-sdk/openai-compatible',

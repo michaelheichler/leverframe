@@ -21,8 +21,9 @@ afterEach(async () => {
   providerFetch = undefined;
 });
 
-function route(): ProxyRoute {
+function route(overrides: Partial<ProxyRoute> = {}): ProxyRoute {
   return {
+    ...overrides,
     aliasId: 'anthropic-openai-chatgpt-plan__gpt-session-fixture', realModelId: 'gpt-session-fixture',
     displayName: 'GPT Session Fixture', upstreamUrl: 'https://provider.invalid', apiKey: 'fixture-access-token',
     modelFormat: 'openai', providerId: 'openai-chatgpt-plan', authType: 'oauth',
@@ -46,8 +47,9 @@ function postMessages(port: number, token: string, body: unknown): Promise<{ sta
   });
 }
 
-it('passes translated session affinity through the SDK proxy route', async () => {
-  const sessionId = '11111111-1111-4111-8111-111111111111';
+const sessionId = '11111111-1111-4111-8111-111111111111';
+
+function completedStream() {
   const item = {
     id: 'fixture-output', type: 'message', role: 'assistant', status: 'completed',
     content: [{ type: 'output_text', text: 'fixture response', annotations: [] }],
@@ -65,27 +67,53 @@ it('passes translated session affinity through the SDK proxy route', async () =>
     { type: 'response.output_item.done', output_index: 0, item },
     { type: 'response.completed', response: upstreamResponse },
   ];
-  const stream = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n';
+  return events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n';
+}
+
+async function sendThroughProxy(overrides: Partial<ProxyRoute> = {}, tools: object[] = []) {
+  const stream = completedStream();
   providerFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(stream, {
     headers: { 'Content-Type': 'text/event-stream' },
   }));
   vi.stubGlobal('fetch', providerFetch);
-  const proxy = await startProxyCatalog([route()], 'anthropic-openai-chatgpt-plan__gpt-session-fixture');
+  const proxy = await startProxyCatalog([route(overrides)], 'anthropic-openai-chatgpt-plan__gpt-session-fixture');
   closeProxy = proxy.close;
 
   const response = await postMessages(proxy.port, proxy.token, {
     model: 'anthropic-openai-chatgpt-plan__gpt-session-fixture',
     metadata: { user_id: JSON.stringify({ session_id: sessionId }) },
     messages: [{ role: 'user', content: 'fixture request' }],
+    ...(tools.length ? { tools } : {}),
   });
+  const calls = providerFetch.mock.calls as unknown as Array<[RequestInfo | URL, RequestInit]>;
+  return {
+    response, calls,
+    headers: new Headers(calls[0]?.[1].headers),
+    upstreamBody: JSON.parse(String(calls[0]?.[1].body)) as Record<string, unknown>,
+  };
+}
+
+it('passes translated session affinity through the SDK proxy route', async () => {
+  const { response, calls, headers, upstreamBody } = await sendThroughProxy();
 
   expect(response.status, response.body).toBe(200);
-  expect(providerFetch).toHaveBeenCalledOnce();
-  const [, init] = providerFetch!.mock.calls[0] as unknown as [RequestInfo | URL, RequestInit];
-  const headers = new Headers(init.headers);
-  const upstreamBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+  expect(calls).toHaveLength(1);
   expect(upstreamBody.prompt_cache_key).toBe(claudeSessionPromptCacheKey(sessionId));
-  expect(headers.get('session-id')).toBeNull();
-  expect(headers.get('chatgpt-account-id')).toBeNull();
+  expect(headers.get('session-id')).toBe(upstreamBody.prompt_cache_key);
+  expect(headers.get('thread-id')).toMatch(/^relay-thread-[0-9a-f]{32}$/);
+  expect(headers.get('x-client-request-id')).toBe(headers.get('thread-id'));
+  expect(headers.get('chatgpt-account-id')).toBe('fixture-account-id');
   expect(headers.get('authorization')).toBe('Bearer fixture-access-token');
+  expect(JSON.stringify([...headers])).not.toContain(sessionId);
+});
+
+it('carries the catalog Responses Lite flag and client minimum from the proxy route to the request', async () => {
+  const readTool = { name: 'Read', description: 'Read a file.', input_schema: { type: 'object', properties: {} } };
+
+  const { response, headers, upstreamBody } = await sendThroughProxy({ useResponsesLite: true, minimalClientVersion: '0.180.0' }, [readTool]);
+
+  expect(response.status, response.body).toBe(200);
+  expect([headers.get('x-openai-internal-codex-responses-lite'), headers.get('version')]).toEqual(['true', '0.180.0']);
+  expect(upstreamBody).not.toHaveProperty('tools');
+  expect((upstreamBody.input as Array<{ type?: string }>)[0]?.type).toBe('additional_tools');
 });

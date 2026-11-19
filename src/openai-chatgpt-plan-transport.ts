@@ -3,9 +3,13 @@ import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { OPENAI_CHATGPT_PLAN_BASE_URL } from './constants.js';
 import type { ChatGptPlanCacheDiagnostics, ChatGptPlanCompletedResponse } from './openai-chatgpt-plan-cache-diagnostics.js';
 import { createAppendOnlyTools } from './openai-chatgpt-plan-append-only-tools.js';
+import { chatGptPlanRequestHeaders, conversationThreadId, createTurnStateStore, type ChatGptPlanAuth } from './openai-chatgpt-plan-headers.js';
+import { retryTransientAuth } from './transient-auth-retry.js';
+import { CODEX_CLIENT_VERSION, moveToolsIntoInput, type ChatGptPlanModelProfile } from './openai-chatgpt-plan-client.js';
 
 const RESPONSES_URL = `${OPENAI_CHATGPT_PLAN_BASE_URL}/responses`;
 const TOOL_NAMESPACE = 'claude_code';
+const ENCRYPTED_REASONING = 'reasoning.encrypted_content';
 const CACHEABLE_INSTRUCTIONS_MODEL = /^gpt-6\.2(?:-|$)/;
 const TERMINAL_EVENTS = new Set(['response.completed', 'response.failed', 'response.incomplete', 'error']);
 const MISSING_TERMINAL_EVENT = 'ChatGPT plan stream ended before OpenAI sent a terminal event.';
@@ -58,41 +62,72 @@ function cacheableInput(body: Record<string, unknown>): unknown[] {
   return [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: instructions }] }, ...input];
 }
 
+function promptCacheKey(body: Record<string, unknown>): string | undefined {
+  return typeof body.prompt_cache_key === 'string' && body.prompt_cache_key ? body.prompt_cache_key : undefined;
+}
+
+type RequestPolicies = {
+  appendOnlyTools?: ReturnType<typeof createAppendOnlyTools>;
+  diagnostics?: ChatGptPlanCacheDiagnostics;
+  profile: ChatGptPlanModelProfile;
+};
+
+function withEncryptedReasoning(include: unknown): string[] {
+  const values = Array.isArray(include) ? include.filter((value): value is string => typeof value === 'string') : [];
+  return values.includes(ENCRYPTED_REASONING) ? values : [...values, ENCRYPTED_REASONING];
+}
+
+function prepareBody(raw: string, threadOf: (body: Record<string, unknown>) => string | undefined, policies: RequestPolicies) {
+  const { appendOnlyTools, diagnostics, profile } = policies;
+  const body = JSON.parse(raw) as Record<string, unknown>;
+  if (body.stream !== true) throw new TypeError('ChatGPT plan requests require streaming inference.');
+  for (const field of OMITTED_FIELDS) delete body[field];
+  body.store = false;
+  body.include = withEncryptedReasoning(body.include);
+  const threadId = threadOf(body);
+  const conversationInput = cacheableInput(body);
+  body.input = conversationInput;
+  normalizeTools(body);
+  const toolDeclarationPolicy = typeof body.model === 'string' && CACHEABLE_INSTRUCTIONS_MODEL.test(body.model)
+    ? appendOnlyTools : undefined;
+  toolDeclarationPolicy?.(body, TOOL_NAMESPACE, threadId);
+  if (profile.responsesLite) moveToolsIntoInput(body, threadId ?? TOOL_NAMESPACE);
+  const comparisonResponseId = diagnostics?.prepare(body, Boolean(toolDeclarationPolicy), threadId);
+  if (comparisonResponseId) {
+    body.prompt_cache_options = {
+      ...body.prompt_cache_options as Record<string, unknown> | undefined,
+      comparison_response_id: comparisonResponseId,
+    };
+  }
+  return { body, conversationInput, threadId };
+}
+
 export function createChatGptPlanFetch(
-  accessToken: string,
+  auth: ChatGptPlanAuth,
   fetchImpl?: typeof fetch,
   diagnostics?: ChatGptPlanCacheDiagnostics,
+  profile: ChatGptPlanModelProfile = { clientVersion: CODEX_CLIENT_VERSION, responsesLite: false },
 ): typeof fetch {
   const appendOnlyTools = process.env['LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS'] === '1' ? createAppendOnlyTools() : undefined;
+  const policies: RequestPolicies = { appendOnlyTools, diagnostics, profile };
+  const turnStates = createTurnStateStore();
+  const send = retryTransientAuth(fetchImpl ?? ((url, request) => globalThis.fetch(url, request)));
   return (input, init) => {
     if (String(input) !== RESPONSES_URL || init?.method !== 'POST' || typeof init.body !== 'string') {
       throw new TypeError('ChatGPT plan credentials require the OpenAI Responses endpoint.');
     }
-    const body = JSON.parse(init.body) as Record<string, unknown>;
-    if (body.stream !== true) throw new TypeError('ChatGPT plan requests require streaming inference.');
-    for (const field of OMITTED_FIELDS) delete body[field];
-    body.store = false;
-    body.input = cacheableInput(body);
-    normalizeTools(body);
-    const toolDeclarationPolicy = typeof body.model === 'string' && CACHEABLE_INSTRUCTIONS_MODEL.test(body.model)
-      ? appendOnlyTools : undefined;
-    toolDeclarationPolicy?.(body, TOOL_NAMESPACE);
-    const comparisonResponseId = diagnostics?.prepare(body, Boolean(toolDeclarationPolicy));
-    if (comparisonResponseId) {
-      body.prompt_cache_options = {
-        ...body.prompt_cache_options as Record<string, unknown> | undefined,
-        comparison_response_id: comparisonResponseId,
-      };
-    }
-    return (fetchImpl ?? globalThis.fetch)(RESPONSES_URL, {
+    const { body, conversationInput, threadId } = prepareBody(
+      init.body, prepared => conversationThreadId(init.headers, promptCacheKey(prepared)), policies,
+    );
+    const turnState = turnStates.forRequest(threadId, conversationInput);
+    return send(RESPONSES_URL, {
       ...init,
       redirect: 'error',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-      },
+      headers: chatGptPlanRequestHeaders(init.headers, auth, profile, { sessionId: promptCacheKey(body), threadId, turnState }),
       body: JSON.stringify(body),
+    }).then(response => {
+      turnStates.capture(threadId, response);
+      return response;
     });
   };
 }

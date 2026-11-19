@@ -7,8 +7,8 @@ import {
   type StoredOAuthCredential,
 } from './oauth/types.js';
 import { refreshStoredOAuthCredential, oauthCredentialShouldRefresh } from './oauth/refresh.js';
-import { parseChatGptPlanCredential } from './oauth/chatgpt-plan.js';
-import { resolveChatGptPlanAuth, resolveStoredChatGptPlanCredential } from './oauth/chatgpt-plan-credential-source.js';
+import { parseChatGptPlanCredential } from './oauth/chatgpt-codex-login.js';
+import { resolveChatGptPlanAuth, resolveStoredChatGptPlanCredential } from './oauth/chatgpt-codex-credential.js';
 import type { ConflictInfo } from './types.js';
 import {
   deleteStoredCredential,

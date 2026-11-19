@@ -192,9 +192,8 @@ function buildProvidersAddOptions(providers: import('./registry/types.js').Regis
   for (const tpl of oauthTemplates) {
     options.push({
       value: `oauth:${tpl.id}`,
-      label: tpl.id === OPENAI_CHATGPT_PLAN_PROVIDER_ID ? 'Continue with ChatGPT' : `Sign in with ${tpl.name} (OAuth)`,
-      hint: tpl.id === 'antigravity' || tpl.id === OPENAI_CHATGPT_PLAN_PROVIDER_ID
-        ? 'Browser sign-in, no API key needed' : 'OAuth device code, no API key needed',
+      label: tpl.id === OPENAI_CHATGPT_PLAN_PROVIDER_ID ? 'ChatGPT plan (Codex device code)' : `Sign in with ${tpl.name} (OAuth)`,
+      hint: tpl.id === 'antigravity' ? 'Browser sign-in, no API key needed' : 'OAuth device code, no API key needed',
     });
   }
 

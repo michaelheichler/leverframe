@@ -21,6 +21,9 @@ import type { CachedModel, ProviderRegistry, RegistryProvider } from './types.js
 import { buildDynamicOAuthModel, parseOpenAiModelEntries } from './chatgpt-plan-models.js';
 import { OPENAI_CHATGPT_PLAN_BASE_URL, OPENAI_CHATGPT_PLAN_PROVIDER_ID } from '../constants.js';
 import { isRetiredOpenAiProvider } from './retired-openai.js';
+import { extractChatGptAccountId } from '../oauth/chatgpt-codex-login.js';
+import { CODEX_CLIENT_VERSION, chatGptPlanUserAgent } from '../openai-chatgpt-plan-client.js';
+import { resolveProviderOAuthAccountId } from '../env.js';
 import { classifyFreeStatus, isFreeStatus } from '../free-models.js';
 import { redactTraceLine } from '../trace-log.js';
 import {
@@ -80,7 +83,7 @@ async function refreshOAuthProvider(
 ): Promise<OAuthModelRefreshResult> {
   const templateId = provider.templateId ?? provider.id;
   if (templateId === OPENAI_CHATGPT_PLAN_PROVIDER_ID) {
-    return refreshChatGptPlanModels(accessToken);
+    return refreshChatGptPlanModels(provider, accessToken);
   }
   if (templateId === 'github-copilot') {
     return refreshCopilotOAuthModels(provider, accessToken);
@@ -93,12 +96,14 @@ async function fetchJsonWithAuth(
   url: string,
   accessToken: string,
   timeoutMs: number,
+  headers: Record<string, string> = {},
 ): Promise<{ body: unknown | null; error?: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, {
       headers: {
+        ...headers,
         Accept: 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },
@@ -117,8 +122,14 @@ async function fetchJsonWithAuth(
   }
 }
 
-async function refreshChatGptPlanModels(accessToken: string): Promise<OAuthModelRefreshResult> {
-  const result = await fetchJsonWithAuth(`${OPENAI_CHATGPT_PLAN_BASE_URL}/models`, accessToken, 10_000);
+async function refreshChatGptPlanModels(provider: RegistryProvider, accessToken: string): Promise<OAuthModelRefreshResult> {
+  const accountId = extractChatGptAccountId({ access_token: accessToken }) ?? await resolveProviderOAuthAccountId(provider.authRef);
+  const url = `${OPENAI_CHATGPT_PLAN_BASE_URL}/models?client_version=${CODEX_CLIENT_VERSION}`;
+  const result = await fetchJsonWithAuth(url, accessToken, 10_000, {
+    originator: 'leverframe',
+    'User-Agent': chatGptPlanUserAgent(CODEX_CLIENT_VERSION),
+    ...(accountId ? { 'ChatGPT-Account-Id': accountId } : {}),
+  });
   const catalog = result.body as { models?: unknown } | null;
   if (!Array.isArray(catalog?.models) || catalog.models.some((entry: unknown) =>
     entry === null || typeof entry !== 'object' || !('visibility' in entry) || typeof entry.visibility !== 'string'
@@ -393,7 +404,7 @@ export async function refreshProviderModels(
     const configured = registry.providers.find(entry => entry.id === providerId);
     if (configured && isRetiredOpenAiProvider(configured)) {
       return { id: providerId, name: configured.name, ok: false,
-        reason: `The Codex device route has retired. Run leverframe providers auth ${OPENAI_CHATGPT_PLAN_PROVIDER_ID}.` };
+        reason: `This OpenAI OAuth entry has retired. Run leverframe providers auth ${OPENAI_CHATGPT_PLAN_PROVIDER_ID}.` };
     }
     if (configured && ((configured.accounts?.length ?? 0) > 1 || configured.accounts?.some(account => account.name || account.tag))) {
       return await refreshConfiguredAccounts(configured, (source, key) => source.authType === 'oauth'

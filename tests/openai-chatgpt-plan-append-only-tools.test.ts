@@ -53,10 +53,10 @@ it('appends and replays a newly available local tool at its original input bound
 
   const requests = await session.requests();
   expect(requests.map(({ url, method }) => [url, method])).toEqual([
-    ['https://api.openai.com/v1/responses', 'POST'],
-    ['https://api.openai.com/v1/responses', 'POST'],
-    ['https://api.openai.com/v1/responses', 'POST'],
-    ['https://api.openai.com/v1/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
   ]);
   const [first, second, third, fourth] = requests.map(request => request.body);
   expect(first.tools).toMatchObject([{ name: 'claude_code', tools: [{ name: 'Read', strict: false }] }]);
@@ -93,7 +93,7 @@ it.each([
 
   const requests = await session.requests();
   expect(requests.map(({ url, method }) => [url, method])).toEqual([
-    ['https://api.openai.com/v1/responses', 'POST'], ['https://api.openai.com/v1/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'], ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
   ]);
   const second = requests[1]?.body;
   expect(second.tools).toMatchObject([{ name: 'claude_code', tools: [{ name: 'Read' }, { name: 'Write' }] }]);
@@ -126,9 +126,9 @@ it.each([
 
   const requests = await session.requests();
   expect(requests.map(({ url, method }) => [url, method])).toEqual([
-    ['https://api.openai.com/v1/responses', 'POST'],
-    ['https://api.openai.com/v1/responses', 'POST'],
-    ['https://api.openai.com/v1/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
   ]);
   expect(requests[1]?.body.input.at(-1)).toMatchObject({ type: 'additional_tools', role: 'developer' });
   expect(requests[2]?.body.tools).toMatchObject([{ name: 'claude_code', tools: [
@@ -154,7 +154,7 @@ it('keeps a tool in the request-level list when the new input already calls it',
 
   const requests = await session.requests();
   expect(requests.map(({ url, method }) => [url, method])).toEqual([
-    ['https://api.openai.com/v1/responses', 'POST'], ['https://api.openai.com/v1/responses', 'POST'],
+    ['https://chatgpt.com/backend-api/codex/responses', 'POST'], ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
   ]);
   const body = requests[1]?.body;
   expect(body.tools).toMatchObject([{ name: 'claude_code', tools: [{ name: 'Read' }, { name: 'Write' }] }]);

@@ -69,6 +69,8 @@ export async function getPooledSdkModel(cache: ProviderRuntimeCache<LanguageMode
     baseURL: route.baseURL, providerId: route.providerId, templateId: route.templateId, authType: route.authType,
     oauthAccountId: binding.oauthAccountId, providerData: { ...binding.providerData, leverframeAccountId: binding.account.id },
     headers: route.headers,
+    useResponsesLite: route.useResponsesLite,
+    minimalClientVersion: route.minimalClientVersion,
     fetch: (input, init) => routingGuardedFetch(selectorAttemptFetch ?? fetch)(input, init),
   });
   return selectorAttemptFetch ? create(binding.apiKey) : cache.getHandle(key, credential, snapshot => create(snapshot.credential));

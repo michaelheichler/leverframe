@@ -1,7 +1,7 @@
 
 
 import { OPENAI_CHATGPT_PLAN_PROVIDER_ID } from '../constants.js';
-import { refreshChatGptPlanCredential } from './chatgpt-plan.js';
+import { refreshChatGptPlanCredential } from './chatgpt-codex-login.js';
 import { refreshAntigravityAccessToken } from './antigravity.js';
 import type { StoredOAuthCredential } from './types.js';
 import { accessTokenIsExpiring, NATIVE_OAUTH_PROVIDER_IDS, oauthCredentialNeedsRefresh, tokensToStoredCredential } from './types.js';

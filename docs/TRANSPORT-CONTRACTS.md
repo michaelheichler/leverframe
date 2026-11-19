@@ -22,13 +22,11 @@ If the transient failure remains, the account receives a finite 30-second block 
 
 `tests/account-pool-transient-auth.test.ts` and `tests/account-pool-transient-auth-retry.test.ts` cover temporary blocks and exact replay. They also verify that genuine credential rejection stops immediately.
 
-## Subscription WebSocket upgrade failures
+## ChatGPT plan HTTP transport
 
-The subscription Responses transport treats an HTTP 403 during WebSocket upgrade as a retryable rate limit. The OpenAI edge can return that status before the request reaches the application. The general HTTP classifier would instead report a terminal permission failure and prevent retry.
+The ChatGPT plan sends Responses requests to `https://chatgpt.com/backend-api/codex/responses` over plain HTTP streaming. The WebSocket transport left in 0.5.7 and stays out. Each request carries the full input with `store: false`. It never carries `previous_response_id`.
 
-`src/oauth/responses-websocket.ts` maps this upgrade failure to internal status 429 and the `rate_limit` category. This exception belongs to the subscription upgrade path, not every provider HTTP 403. The backoff helper bounds valid `Retry-After` values and supplies a delay when the header is absent or invalid. The pending-upgrade state prevents `error` and `close` events from processing the same failure twice.
-
-Regression fixtures include upgrade responses with explanatory bodies and responses without them (`tests/responses-websocket.test.ts` and `tests/responses-websocket-upgrade.test.ts`).
+`src/openai-chatgpt-plan-headers.ts` builds the request headers. It keeps the SDK headers, replaces authorization with the plan token, and sets `session-id`, `thread-id`, `x-client-request-id`, `ChatGPT-Account-Id` and `originator`. It stores the first `x-codex-turn-state` value of a turn per conversation and echoes it while the request continues that turn after a tool result. See [backend caching](backend-caching.md#chatgpt-plan-route-and-cache-affinity) for the values and the Codex sources.
 
 ## Connection capacity notices
 
@@ -42,14 +40,4 @@ The adapters reject empty completions even when the provider reports output-toke
 
 Empty upstream completions produce HTTP 502. The proxy's existing retry cap applies only before the adapter emits response content or a tool call. Confirmed context overflow produces non-retryable HTTP 400. Context comparisons add cache reads and writes to uncached input. Missing or unconfirmed route limits remain unknown.
 
-Completion diagnostics record normalized and raw finish reasons separately, along with total input, uncached input, cached input, and output tokens. WebSocket terminal diagnostics also record the upstream event, response status, incomplete reason, output-item count, and reasoning-token count. Neither response text nor encrypted reasoning enters these records. Raw response identifiers also stay out.
-
-## Conversation heads and connection generations
-
-A session partition can have several valid conversation heads after a rewind, branch, title request, or stop hook. A single latest-head slot would discard connections that a later request can still continue. The pool therefore keeps a set of entries per partition, and the transport proves a conversation-prefix match before continuing a head.
-
-New heads enter the nursery generation. A real continuation promotes a head to the established generation. Separate TTL and LRU limits prevent one-shot traffic from evicting reusable established connections. Established entries also do not consume nursery capacity. `src/oauth/responses-websocket-connection-pool.ts` owns generation-specific eviction.
-
-The internal pool reset clears bookkeeping only. Tests must use the public transport reset helper, which first closes active contexts and sockets. Calling the bookkeeping reset on live connections would lose the references needed for cleanup.
-
-`tests/responses-websocket-continued.test.ts` covers branches, promotion, expiry, and the independent generation limits.
+Completion diagnostics record normalized and raw finish reasons separately, along with total input, uncached input, cached input, and output tokens. Neither response text nor encrypted reasoning enters these records. Raw response identifiers also stay out.

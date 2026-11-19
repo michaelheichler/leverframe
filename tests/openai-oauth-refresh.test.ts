@@ -1,10 +1,15 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { _credentialStoreInternals } from '../src/credential-store.js';
 import type { ProviderRegistry } from '../src/registry/types.js';
 import * as io from '../src/registry/io.js';
 import { refreshProviderModels } from '../src/registry/refresh-models.js';
 import {
   OPENAI_OAUTH_ASTRA_MODEL,
 } from './fixtures/openai-oauth-astra-metadata.js';
+import { planCredential } from './fixtures/chatgpt-plan-credential.js';
 
 vi.mock('../src/registry/credential-lifecycle.js', () => ({
   reconcilePendingCredentialDeletes: vi.fn(async () => ({ deleted: [], pending: [] })),
@@ -52,6 +57,11 @@ function listing(contextWindow: unknown, fields: Record<string, unknown> = {}): 
   } as Response;
 }
 
+function planToken(claims: Record<string, unknown>): string {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return [part({ alg: 'none' }), part(claims), 'signature'].join('.');
+}
+
 function useCachedPlanProvider(registry: ProviderRegistry) {
   const provider = registry.providers[0]!;
   provider.modelsCache = {
@@ -72,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 it('publishes only visible ChatGPT plan models from the selected account catalog', async () => {
@@ -89,12 +100,72 @@ it('publishes only visible ChatGPT plan models from the selected account catalog
     id: 'gpt-6.2-sol',
     name: 'GPT-6.2 Sol',
   }]);
-  expect(persisted.providers[0]?.modelsCache?.models[0]).not.toHaveProperty('useResponsesLite');
+  expect(persisted.providers[0]?.modelsCache?.models[0]).toMatchObject({ useResponsesLite: true });
   expect(persisted.providers[0]?.modelsCache?.models[0]).not.toHaveProperty('preferWebSockets');
   expect(fetchModels.mock.calls).toEqual([[
-    'https://api.openai.com/v1/models',
+    'https://chatgpt.com/backend-api/codex/models?client_version=0.170.0',
     expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer plan-token' }) }),
   ]]);
+});
+
+it('sends the ChatGPT account from the token claims with model discovery', async () => {
+  const provider = persisted.providers[0]!;
+  const token = planToken({ 'https://api.openai.com/auth': { chatgpt_account_id: 'chatgpt-account-claims' } });
+  const fetchModels = vi.fn().mockResolvedValue(Response.json({ models: [] }));
+  vi.stubGlobal('fetch', fetchModels);
+
+  await refreshProviderModels(provider.id, token, persisted);
+
+  expect(fetchModels.mock.calls).toEqual([[
+    'https://chatgpt.com/backend-api/codex/models?client_version=0.170.0',
+    expect.objectContaining({ headers: {
+      'ChatGPT-Account-Id': 'chatgpt-account-claims', Accept: 'application/json', Authorization: `Bearer ${token}`,
+      originator: 'leverframe', 'User-Agent': expect.stringMatching(/^leverframe\/0\.170\.0 \(.+\) leverframe\/\d+\.\d+\.\d+$/),
+    } }),
+  ]]);
+});
+
+it('sends the stored ChatGPT account with model discovery when the token has no account claim', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'leverframe-discovery-account-'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('LEVERFRAME_HOME', home);
+  const stored = JSON.stringify(planCredential('plan-access', 'stored'));
+  vi.spyOn(_credentialStoreInternals, 'keyringOperation').mockImplementation(async input =>
+    ({ ok: true, value: input.account === 'oauth:provider:openai-chatgpt-plan' ? stored : null }));
+  const fetchModels = vi.fn().mockResolvedValue(Response.json({ models: [] }));
+  vi.stubGlobal('fetch', fetchModels);
+
+  await refreshProviderModels(persisted.providers[0]!.id, planToken({ sub: 'user' }), persisted);
+
+  rmSync(home, { recursive: true, force: true });
+  expect(new Headers(fetchModels.mock.calls[0]![1].headers).get('ChatGPT-Account-Id')).toBe('chatgpt-account-stored');
+});
+
+it.each([
+  { label: 'a version string', value: '0.171.2', expected: '0.171.2' },
+  { label: 'a three-number array', value: [0, 172, 1], expected: '0.172.1' },
+  { label: 'a malformed string', value: 'latest', expected: undefined },
+  { label: 'a short array', value: [0, 172], expected: undefined },
+])('stores the catalog minimal client version given as $label', async ({ value, expected }) => {
+  const provider = persisted.providers[0]!;
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ models: [
+    { slug: 'gpt-6.2-sol', visibility: 'list', minimal_client_version: value },
+  ] })));
+
+  await refreshProviderModels(provider.id, 'plan-token', persisted);
+
+  expect(persisted.providers[0]?.modelsCache?.models[0]?.minimalClientVersion).toBe(expected);
+});
+
+it('leaves Responses Lite off for a catalog model without the flag', async () => {
+  const provider = persisted.providers[0]!;
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ models: [
+    { slug: 'gpt-6.2-sol', visibility: 'list', use_responses_lite: false },
+  ] })));
+
+  await refreshProviderModels(provider.id, 'plan-token', persisted);
+
+  expect(persisted.providers[0]?.modelsCache?.models[0]?.useResponsesLite).not.toBe(true);
 });
 
 it.each([

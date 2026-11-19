@@ -4,6 +4,21 @@
 
 This changelog records notable changes to Leverframe.
 
+## [Unreleased]
+
+### Changed
+
+- The ChatGPT plan uses the Codex device sign-in and the Codex backend at `https://chatgpt.com/backend-api/codex` again. Requests use plain HTTP streaming. The provider ID `openai-chatgpt-plan` and the model aliases stay the same.
+- Every ChatGPT plan request sends the hashed session key as `session-id`, a hashed per-conversation `thread-id` and `x-client-request-id`, the `ChatGPT-Account-Id` from the token, and `originator: leverframe`. Within one turn, Leverframe echoes the `x-codex-turn-state` value the backend returns. This restores the cache affinity of the route that read 96 to 98% of input from cache before 0.5.7.
+- Append-only tool declarations, cache diagnostics and turn state now track each Claude Code conversation separately, so parallel subagents no longer reset each other.
+- ChatGPT plan requests identify as Codex client version 0.170.0 or the higher catalog minimum, through `version` and a Codex-shaped `user-agent`. Model discovery sends the same `client_version`. OpenAI admits GPT-6.2 only for Codex CLI 0.166.0 or later.
+- Catalog models with `use_responses_lite` get the Responses Lite header and send their tools in a byte-stable leading `additional_tools` input item, as Codex does.
+- ChatGPT plan requests retry an HTTP 401 that wraps an upstream 5xx or rate limit, at most twice, with the same body.
+
+### Removed
+
+- The 0.5.7 Sign in with ChatGPT flow, its host ID file and its app registration. Credentials from that flow no longer resolve. Run `leverframe providers auth openai-chatgpt-plan` to sign in again.
+
 ## [0.5.8] - 2026-11-19
 
 ### Added

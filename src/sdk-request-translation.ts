@@ -60,6 +60,23 @@ export function claudeSessionPromptCacheKey(sessionId: string): string {
   return 'relay-session-' + createHash('sha256').update(sessionId).digest('hex').slice(0, 32);
 }
 
+function firstUserMessageText(messages: AnthropicMsg[] | undefined): string {
+  const content = messages?.find(message => message.role === 'user')?.content ?? '';
+  if (typeof content === 'string') return content;
+  return content.map(block => block.type === 'text' ? block.text ?? '' : `\x01${block.type}`).join('\x02');
+}
+
+/** Because Codex gives each subagent its own thread under one shared session. */
+export function conversationThreadKey(sessionId: string, system: string, toolNames: string[], firstUserText: string): string {
+  const identity = [system, [...toolNames].sort().join('\x01'), firstUserText].join('\0');
+  return 'relay-thread-' + createHash('sha256').update(`${sessionId}\0${identity}`).digest('hex').slice(0, 32);
+}
+
+export function claudeConversationThreadId(sessionId: string, body: AnthropicRequest): string {
+  return conversationThreadKey(sessionId, systemToString(body.system, true) ?? '',
+    (body.tools ?? []).map(tool => tool.name), firstUserMessageText(body.messages));
+}
+
 export function anthropicEffortFromRequest(body: AnthropicRequest): string | undefined {
   const effort = body.output_config?.effort;
   if (typeof effort === 'string' && effort.trim()) return effort.trim();
@@ -268,10 +285,11 @@ function openAiCacheSettings(npm: string, body: AnthropicRequest, options: Trans
   return { explicit, key };
 }
 
-function sessionHeaders(options: TranslateRequestOptions | undefined, sessionId?: string): Record<string, string> | undefined {
+function sessionHeaders(options: TranslateRequestOptions | undefined, body: AnthropicRequest, sessionId?: string): Record<string, string> | undefined {
   const providerHeaders = resolveTemplateCapabilities(options?.reasoningMetadata)?.sessionHeaders;
   if (providerHeaders && sessionId) return providerHeaders(sessionId);
   const headers: Record<string, string> = {};
+  if (options?.openAiOAuth && sessionId) headers['thread-id'] = claudeConversationThreadId(sessionId, body);
   if (options?.reasoningMetadata?.providerId === 'opencode-go' && sessionId) headers['x-opencode-session'] = sessionId;
   if (options?.reasoningMetadata?.providerId === 'antigravity' && sessionId) headers[ANTIGRAVITY_SESSION_HEADER] = sessionId;
   return Object.keys(headers).length ? headers : undefined;
@@ -348,7 +366,7 @@ export function translateRequest(
       ? undefined
       : body.temperature,
     maxRetries: requestRetryLimit(options),
-    headers: sessionHeaders(options, claudeSessionId),
+    headers: sessionHeaders(options, body, claudeSessionId),
     providerOptions,
     inputTokensIncludeCache: CACHE_INCLUSIVE_INPUT_NPMS.has(npm)
       || (npm === '@ai-sdk/google' && options?.reasoningMetadata?.providerId === 'antigravity'),

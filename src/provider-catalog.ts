@@ -287,6 +287,8 @@ export function localProvidersToServerModels(localProviders: LocalProvider[]): S
       supportsReasoningSummaryParameter: model.supportsReasoningSummaryParameter,
       supportsParallelToolCalls: model.supportsParallelToolCalls,
       supportsReasoningToggle: model.supportsReasoningToggle,
+      useResponsesLite: model.useResponsesLite,
+      minimalClientVersion: model.minimalClientVersion,
       supportsPromptCacheBreakpoints: model.supportsPromptCacheBreakpoints,
       interleavedReasoningField: model.interleavedReasoningField,
       headers: provider.headers,

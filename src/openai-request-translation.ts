@@ -3,7 +3,7 @@ import { parseToolArguments } from './proxy-shared.js';
 import type { SdkCallParams } from './sdk-adapter.js';
 import { neutralClientInstructions } from './neutral-client-request.js';
 import { extractClaudeSessionId } from './client-session.js';
-import { claudeSessionPromptCacheKey, openAiPromptCacheKey } from './sdk-request-translation.js';
+import { claudeSessionPromptCacheKey, conversationThreadKey, openAiPromptCacheKey } from './sdk-request-translation.js';
 import { resolveTemplateCapabilities } from './provider-template-capabilities.js';
 
 export interface OpenAiMessage {
@@ -100,6 +100,15 @@ function appendToolResult(messages: ModelMessage[], msg: OpenAiMessage, toolName
   }
 }
 
+function firstUserText(messages: OpenAiMessage[]): string {
+  const content = messages.find(message => message.role === 'user')?.content;
+  if (typeof content === 'string') return content;
+  return (content ?? []).map(part => {
+    const { type, text } = (part ?? {}) as { type?: unknown; text?: unknown };
+    return type === 'text' && typeof text === 'string' ? text : `\x01${String(type)}`;
+  }).join('\x02');
+}
+
 export function translateOpenAiRequest(
   body: OpenAiRequest,
   options?: {
@@ -184,12 +193,16 @@ export function translateOpenAiRequest(
           description: t.function.description,
           input_schema: t.function.parameters ?? {},
         })));
+    const threadId = sessionId ? conversationThreadKey(sessionId, system ?? '',
+      (body.tools ?? []).flatMap(t => t.type === 'function' && t.function?.name ? [t.function.name] : []),
+      firstUserText(body.messages)) : undefined;
     return {
       messages,
       tools,
       toolChoice: sdkToolChoice,
       temperature: body.temperature,
       maxRetries: 0,
+      ...(threadId ? { headers: { 'thread-id': threadId } } : {}),
       providerOptions: {
         openai: {
           promptCacheKey,

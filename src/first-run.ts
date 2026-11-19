@@ -23,8 +23,8 @@ export async function runFirstRunWizard(_trace = false): Promise<FirstRunResult>
     options: [
       {
         value: OPENAI_CHATGPT_PLAN_PROVIDER_ID,
-        label: pc.cyan('Continue with ChatGPT'),
-        hint: 'Browser sign-in for ChatGPT plan usage',
+        label: pc.cyan('ChatGPT plan (Codex device code)'),
+        hint: 'OAuth device code, uses your ChatGPT plan through the Codex backend',
       },
       {
         value: 'apikey',

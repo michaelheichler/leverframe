@@ -54,9 +54,9 @@ leverframe providers auth github-copilot
 leverframe providers auth antigravity
 ```
 
-Use `openai-chatgpt-plan` to connect through Sign in with ChatGPT. Complete consent in your browser, then choose a model from the catalog for that account.
+Use `openai-chatgpt-plan` to connect your ChatGPT plan. The command shows a device code. Enter it at the address it prints, then choose a model from the catalog for that account. This works over SSH too.
 
-Version 0.5.7 retires the Codex device login and the `openai-oauth` route. To resume using your ChatGPT plan, sign in with the command above and reselect any favorites or aliases that used `openai-oauth`. You can remove the retired provider entry from the providers menu. If a saved Switchyard rule requires `websocket`, update that rule before using Switchyard.
+The ChatGPT plan uses the Codex device sign-in and the Codex backend again. Sign-ins made with versions 0.5.7 and 0.5.8 no longer work. Run the command above once to sign in again. Favorites and aliases that use `openai-chatgpt-plan` keep working. Entries for the older `openai-oauth` route stay retired. You can remove them from the providers menu. If a saved Switchyard rule requires `websocket`, update that rule before using Switchyard.
 
 `claudeplus` prepares a private proxy for each session, while plain `claude` retains its normal routing. After updating Claude Code, run `leverframe patch` and inspect the integration without network access using `leverframe patch --diagnose --json`.
 
@@ -64,7 +64,7 @@ Version 0.5.7 retires the Codex device login and the `openai-oauth` route. To re
 
 | Provider | Authentication |
 | --- | --- |
-| ChatGPT plan | Sign in with ChatGPT and a local browser callback |
+| ChatGPT plan | Device authorization through the Codex sign-in |
 | GitHub Copilot | Device authorization |
 | Google Antigravity, experimental | Browser OAuth |
 | OpenAI | API key |

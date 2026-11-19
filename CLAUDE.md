@@ -74,8 +74,8 @@ corepack pnpm exec vitest run tests/proxy.test.ts
 
 ### Layout
 
-- `src/cli.ts` backs the `leverframe` bin and `src/claude-wrapper.ts` backs `leverframe-claude`.
-- `src/` holds the subsystems `context/`, `oauth/`, `copilot/`, `server/`, `registry/`, `data/`, and `http-proxy/`.
+- `src/cli.ts` backs the `leverframe` bin, `src/claude-wrapper.ts` backs `leverframe-claude`, and `scripts/cache-session-report.mjs` backs `leverframe-cache-report`.
+- `src/` holds the subsystems `context/`, `oauth/`, `copilot/`, `retrieval/`, `server/`, `registry/`, `data/`, and `http-proxy/`.
 - Tests live in `tests/`, with fixtures in `tests/fixtures/`.
 - `docs/TESTING.md` maps modules to pinned behaviors and test files. Read it before you change compaction or stream code.
 - `docs/PROVIDER-CONTRACTS.md` and `docs/TRANSPORT-CONTRACTS.md` define the provider and transport contracts.

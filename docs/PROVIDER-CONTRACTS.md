@@ -8,6 +8,12 @@ The optional `templateId` travels from the registry through materialized provide
 
 The Zen unit, CLI, server, supplied-key and template-alias tests cover discovery, identity, retry limits, account isolation and credential handling. The capability refactor changes where these policies live, not their behavior.
 
+## ChatGPT plan contract
+
+`openai-chatgpt-plan` signs in with the Codex device code flow at `https://auth.openai.com` and the Codex client ID. A credential is valid only when it carries that client ID and a refresh token. Credentials from the retired 0.5.7 browser sign-in fail this check and resolve to no token, so the provider asks for a new sign-in instead of failing a request. Refresh uses the same client ID. The ChatGPT account ID comes from the token claims.
+
+Model discovery reads `https://chatgpt.com/backend-api/codex/models` and keeps entries with `visibility: list`. Inference uses the Codex Responses endpoint described in [transport contracts](TRANSPORT-CONTRACTS.md#chatgpt-plan-http-transport).
+
 ## GitHub Copilot HTTP contract
 
 Leverframe keeps GitHub device authorization and the existing credential store. It sends the GitHub OAuth token directly to `https://api.githubcopilot.com` for model discovery and inference. It does not use a GitHub runtime or exchange the token through the legacy Copilot token endpoint.

@@ -201,6 +201,8 @@ export function startProxy(
     supportsReasoningSummaryParameter?: boolean;
     supportsParallelToolCalls?: boolean;
     supportsReasoningToggle?: boolean;
+    useResponsesLite?: boolean;
+    minimalClientVersion?: string;
     supportsPromptCacheBreakpoints?: boolean;
     interleavedReasoningField?: string;
   },
@@ -231,6 +233,8 @@ export function startProxy(
     supportsReasoningSummaryParameter: sdk?.supportsReasoningSummaryParameter,
     supportsParallelToolCalls: sdk?.supportsParallelToolCalls,
     supportsReasoningToggle: sdk?.supportsReasoningToggle,
+    useResponsesLite: sdk?.useResponsesLite,
+    minimalClientVersion: sdk?.minimalClientVersion,
     supportsPromptCacheBreakpoints: sdk?.supportsPromptCacheBreakpoints,
     interleavedReasoningField: sdk?.interleavedReasoningField,
   }], clientModelId, debug);

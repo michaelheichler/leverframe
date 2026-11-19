@@ -8,6 +8,7 @@ import {
   resolveStoredProviderCredential,
 } from '../src/env.js';
 import type { StoredOAuthCredential } from '../src/oauth/types.js';
+import { retiredSignInCredential } from './fixtures/chatgpt-plan-credential.js';
 
 vi.mock('../src/credential-store.js', async importOriginal => ({
   ...await importOriginal<typeof import('../src/credential-store.js')>(),
@@ -22,13 +23,8 @@ const keyringRef = 'keyring:' + keyringName;
 function credentialFixture(): StoredOAuthCredential {
   return {
     type: 'oauth', access: 'plan-access-token', refresh: 'plan-refresh-token',
-    expires: Date.now() + 3_600_000, accountId: 'oaiapp_test',
-    providerData: {
-      clientId: 'oaiapp_test',
-      hostId: 'urn:uuid:123e4567-e89b-42d3-a456-426614174000',
-      subject: 'chatgpt-subject',
-      scopes: ['chatgpt.tokens.use.direct'],
-    },
+    expires: Date.now() + 3_600_000, accountId: 'chatgpt-account-test',
+    providerData: { clientId: 'app_EMoamEEZ73f0CkXaXp7hrann' },
   };
 }
 
@@ -82,11 +78,9 @@ const rejectedInputs = [
   { kind: 'a Codex OAuth reference', ref: 'keyring:oauth:provider:openai-oauth', raw: () => JSON.stringify(credentialFixture()) },
   { kind: 'a raw stored key', ref: keyringRef, raw: () => 'raw-key' },
   { kind: 'an API key inside an OAuth record', ref: keyringRef, raw: () => JSON.stringify({ ...credentialFixture(), access: 'sk-test-api-key' }) },
-  { kind: 'a mismatched account', ref: keyringRef, raw: () => JSON.stringify({ ...credentialFixture(), accountId: 'oaiapp_mismatch' }) },
-  { kind: 'an ungranted subscription scope', ref: keyringRef, raw: () => {
-    const credential = credentialFixture();
-    return JSON.stringify({ ...credential, providerData: { ...credential.providerData, scopes: ['openid'] } });
-  } },
+  { kind: 'a retired Sign in with ChatGPT credential', ref: keyringRef, raw: () => JSON.stringify(retiredSignInCredential('plan-access-token', 'test')) },
+  { kind: 'a credential issued to another client', ref: keyringRef, raw: () => JSON.stringify({ ...credentialFixture(), providerData: { clientId: 'app_other' } }) },
+  { kind: 'a credential without a refresh token', ref: keyringRef, raw: () => JSON.stringify({ ...credentialFixture(), refresh: '' }) },
 ];
 
 it.each(admissionPaths.flatMap(path => rejectedInputs.map(input => ({ ...path, ...input }))))(

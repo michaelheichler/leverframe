@@ -181,6 +181,8 @@ async function executeProxySdk(state: ProxyMessageContext, prepared: PreparedPro
       providerId: providerId==='github-copilot'? providerId:route.providerId??route.aliasId, templateId: route.templateId,
       authType: route.authType,
       oauthAccountId: route.oauthAccountId,
+      useResponsesLite: route.useResponsesLite,
+      minimalClientVersion: route.minimalClientVersion,
       providerData: route.providerData,
       headers: route.headers,
       ...(state.selectorAttemptFetch ? { fetch: state.selectorAttemptFetch } : {}),

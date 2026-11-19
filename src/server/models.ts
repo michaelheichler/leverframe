@@ -49,6 +49,8 @@ export interface ServerModelInfo {
   supportsReasoningSummaryParameter?: boolean;
   supportsParallelToolCalls?: boolean;
   supportsReasoningToggle?: boolean;
+  useResponsesLite?: boolean;
+  minimalClientVersion?: string;
   supportsPromptCacheBreakpoints?: boolean;
   interleavedReasoningField?: string;
 

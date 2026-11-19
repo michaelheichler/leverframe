@@ -52,6 +52,8 @@ export interface LocalProviderModel {
   supportsParallelToolCalls?: boolean;
 
   supportsReasoningToggle?: boolean;
+  useResponsesLite?: boolean;
+  minimalClientVersion?: string;
 
   supportsPromptCacheBreakpoints?: boolean;
 

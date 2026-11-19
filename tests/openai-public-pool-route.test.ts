@@ -150,11 +150,11 @@ it.each([false, true])('uses the configured OAuth pool on public OpenAI route (s
     expect(body).toContain('OAuth fixture response');
     expect(upstream.calls).toEqual([
       {
-        authorization: 'Bearer oauth-alpha-access', accountId: undefined,
+        authorization: 'Bearer oauth-alpha-access', accountId: 'chatgpt-account-oauth-alpha-account',
         model: 'gpt-pool-fixture', path: expect.stringContaining('/responses'),
       },
       {
-        authorization: 'Bearer oauth-beta-access', accountId: undefined,
+        authorization: 'Bearer oauth-beta-access', accountId: 'chatgpt-account-oauth-beta-account',
         model: 'gpt-pool-fixture', path: expect.stringContaining('/responses'),
       },
     ]);
@@ -187,7 +187,7 @@ it('uses one configured OAuth account and does not fail over when failover is di
 
     expect(response.status).toBe(429);
     expect(upstream.calls).toEqual([{
-      authorization: 'Bearer oauth-alpha-access', accountId: undefined,
+      authorization: 'Bearer oauth-alpha-access', accountId: 'chatgpt-account-oauth-alpha-account',
       model: 'gpt-pool-fixture', path: expect.stringContaining('/responses'),
     }]);
   } finally {

@@ -103,6 +103,10 @@ export interface CachedModel {
 
   supportsReasoningToggle?: boolean;
 
+  useResponsesLite?: boolean;
+
+  minimalClientVersion?: string;
+
   supportsPromptCacheBreakpoints?: boolean;
 
   interleavedReasoningField?: string;

@@ -1,7 +1,7 @@
 import { OPENAI_CHATGPT_PLAN_PROVIDER_ID } from '../constants.js';
 import { peekStoredCredential, readStoredCredential } from '../credential-store.js';
 import type { ResolvedProviderAuth, StoredProviderCredential } from '../env.js';
-import { parseChatGptPlanCredential } from './chatgpt-plan.js';
+import { parseChatGptPlanCredential } from './chatgpt-codex-login.js';
 import { oauthCredentialShouldRefresh } from './refresh.js';
 
 type RefreshCredential = (

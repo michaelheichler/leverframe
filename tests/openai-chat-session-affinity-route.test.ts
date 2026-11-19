@@ -133,13 +133,26 @@ it.each([
   expect(calls).toHaveLength(1);
   const affinity = String(calls[0]!.body['prompt_cache_key'] ?? '');
   const body = calls[0]!.body;
-  expect(calls[0]!.headers.get('session-id')).toBeNull();
-  expect(affinity).toBeTruthy();
+  expect(affinity).toMatch(/^relay-session-[0-9a-f]{32}$/);
+  expect(calls[0]!.headers.get('session-id')).toBe(affinity);
   expect(affinity).not.toBe(sessionId);
   expect(calls[0]!.headers.get('authorization')).toBe(`Bearer ${upstreamToken}`);
   expect(calls[0]!.headers.has('x-untrusted-forwarded-header')).toBe(false);
   expect(body['prompt_cache_key']).not.toBe('caller-key-must-not-override-session');
   expect(JSON.stringify(body)).not.toContain(sessionId);
+});
+
+it('sends the conversation thread and matching client request id upstream from the OAuth chat route', async () => {
+  const calls = installFakeUpstream();
+  await startRouteServer();
+
+  const response = await sendChat(sessionId, 'thread synthetic request');
+
+  expect(response.status).toBe(200);
+  expect(calls).toHaveLength(1);
+  const thread = calls[0]!.headers.get('thread-id');
+  expect(thread).toMatch(/^relay-thread-[0-9a-f]{32}$/);
+  expect(calls[0]!.headers.get('x-client-request-id')).toBe(thread);
 });
 
 it('separates session affinity when one cached OAuth model serves distinct sessions', async () => {

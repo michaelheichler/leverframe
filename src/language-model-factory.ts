@@ -43,6 +43,8 @@ export interface ProviderModelSpec {
   headers?: Record<string, string>;
   fetch?: typeof fetch;
   openAiEndpoint?: OpenAiEndpoint;
+  useResponsesLite?: boolean;
+  minimalClientVersion?: string;
 }
 
 /** Because all Copilot protocols need OAuth isolation. */

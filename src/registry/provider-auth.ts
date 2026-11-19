@@ -11,7 +11,7 @@ import {
   githubCopilotTokensToStoredCredential,
   runGitHubCopilotDeviceCodeFlow,
 } from '../oauth/github-copilot.js';
-import { runChatGptPlanOAuthFlow } from '../oauth/chatgpt-plan.js';
+import { runChatGptPlanDeviceCodeFlow } from '../oauth/chatgpt-codex-login.js';
 import { OPENAI_CHATGPT_PLAN_PROVIDER_ID } from '../constants.js';
 import { runAntigravityOAuthFlow } from '../oauth/antigravity.js';
 import { sleepMs } from '../oauth/pkce.js';
@@ -27,7 +27,7 @@ import { loadRegistry, updateRegistry } from './io.js';
 import { cancelCredentialDelete, journalCredentialWrite, reconcilePendingCredentialDeletes } from './credential-lifecycle.js';
 import { withCredentialMutationLock, withProviderMutationLock } from './lock.js';
 import { refreshProviderModels } from './refresh-models.js';
-import { saveChatGptPlanReauthorization, selectChatGptPlanRegistration } from './chatgpt-plan-account.js';
+import { saveChatGptPlanSignIn } from './chatgpt-plan-account.js';
 import type { RegistryProvider } from './types.js';
 
 export type { StoredOAuthCredential } from '../oauth/types.js';
@@ -47,7 +47,7 @@ export interface ProviderAuthResult {
 }
 
 const PROVIDER_DISPLAY: Record<NativeOAuthProviderId, string> = {
-  [OPENAI_CHATGPT_PLAN_PROVIDER_ID]: 'ChatGPT plan (Sign in with ChatGPT)',
+  [OPENAI_CHATGPT_PLAN_PROVIDER_ID]: 'ChatGPT plan (Codex sign-in)',
   'github-copilot': 'GitHub Copilot',
   antigravity: 'Google Antigravity',
 };
@@ -61,7 +61,7 @@ function openBrowser(url: string): void {
 }
 
 async function runNativeDeviceCode(
-  providerId: Exclude<NativeOAuthProviderId, typeof OPENAI_CHATGPT_PLAN_PROVIDER_ID>,
+  providerId: NativeOAuthProviderId,
   signal: AbortSignal | undefined,
 ): Promise<StoredOAuthCredential> {
   const label = PROVIDER_DISPLAY[providerId];
@@ -88,6 +88,11 @@ async function runNativeDeviceCode(
         openBrowser: url => { spinner.stop(''); p.log.info(`Sign in: ${url}`); openBrowser(url); },
       });
       spinner.stop(pc.green('Signed in to Google Antigravity'));
+      return credential;
+    }
+    if (providerId === OPENAI_CHATGPT_PLAN_PROVIDER_ID) {
+      const credential = await runChatGptPlanDeviceCodeFlow(onDeviceCode, { signal });
+      spinner.stop(pc.green('Signed in to ChatGPT'));
       return credential;
     }
     const { tokens } = await runGitHubCopilotDeviceCodeFlow(onDeviceCode, {
@@ -173,29 +178,12 @@ async function persistOAuthProvider(
   });
 }
 
-async function authenticateChatGptPlan(options: ProviderAuthOptions) {
+async function authenticateChatGptPlan(options: ProviderAuthOptions): Promise<ProviderAuthResult> {
   const providerId = OPENAI_CHATGPT_PLAN_PROVIDER_ID;
-  const existing = options.accountIdentity ? undefined : await selectChatGptPlanRegistration(
-    loadRegistry().providers.find(provider => provider.id === providerId),
-  );
-  const credential = await runChatGptPlanOAuthFlow({
-    signal: options.signal,
-    existing: existing?.providerData,
-    openBrowser: url => {
-      p.log.info(`Continue with ChatGPT in your browser: ${url}`);
-      openBrowser(url);
-    },
-  });
-  const registryProvider = existing
-    ? await saveChatGptPlanReauthorization(existing.authRef, credential)
-    : await withCredentialMutationLock('chatgpt-plan-account-registration', async () => {
-      const provider = loadRegistry().providers.find(item => item.id === providerId);
-      if (!provider || provider.authRef === 'none:anonymous') {
-        return persistOAuthProvider(providerId, credential, oauthAuthRef(providerId), []);
-      }
-      await addOAuthProviderAccount(providerId, oauthCredentialToKeychainJson(credential), undefined, options.accountIdentity);
-      return loadRegistry().providers.find(item => item.id === providerId)!;
-    });
+  const credential = await runNativeDeviceCode(providerId, options.signal);
+  const registryProvider = await withCredentialMutationLock('chatgpt-plan-account-registration', () => saveChatGptPlanSignIn(
+    credential, () => persistOAuthProvider(providerId, credential, oauthAuthRef(providerId), []), options.accountIdentity,
+  ));
   return { providerId, credential, registryProvider };
 }
 
@@ -269,6 +257,6 @@ ${providers.map(([id]) => `  leverframe providers auth ${id}`).join('\n')}
 ${pc.bold('Providers:')}
 ${providers.map(([id, label]) => `  ${id.padEnd(15)} ${label}`).join('\n')}
 
-GitHub Copilot uses a device code (works on SSH/VPS).
-ChatGPT plan and Antigravity use browser sign-in with a local callback.`;
+ChatGPT plan and GitHub Copilot use device codes (works on SSH/VPS).
+Antigravity uses browser sign-in with a local callback.`;
 }

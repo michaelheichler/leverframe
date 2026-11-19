@@ -162,11 +162,11 @@ it('fails over translated ChatGPT OAuth through the SDK with each account identi
 
     expect(upstream.calls).toEqual([
       {
-        authorization: 'Bearer oauth-alpha-access', accountId: undefined,
+        authorization: 'Bearer oauth-alpha-access', accountId: 'chatgpt-account-oauth-alpha-account',
         model: 'gpt-4o-mini', path: expect.stringContaining('/responses'),
       },
       {
-        authorization: 'Bearer oauth-beta-access', accountId: undefined,
+        authorization: 'Bearer oauth-beta-access', accountId: 'chatgpt-account-oauth-beta-account',
         model: 'gpt-4o-mini', path: expect.stringContaining('/responses'),
       },
     ]);
@@ -272,8 +272,8 @@ it('updates OAuth account metadata for new requests without disrupting an active
     expect(originalResponse.body).toContain('OAuth fixture response');
     expect(refreshedRequest.body).toContain('OAuth fixture response');
     expect(upstream.calls.map(call => [call.authorization, call.accountId])).toEqual([
-      ['Bearer oauth-alpha-access', undefined],
-      ['Bearer oauth-alpha-refreshed-access', undefined],
+      ['Bearer oauth-alpha-access', 'chatgpt-account-oauth-alpha-account'],
+      ['Bearer oauth-alpha-refreshed-access', 'chatgpt-account-oauth-alpha-refreshed-account'],
     ]);
   } finally {
     releaseFirstResponse();

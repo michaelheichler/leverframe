@@ -4,7 +4,7 @@ import { createBuiltinOpenAiModel } from '../src/language-model-builtins.js';
 
 import { upstreamResponsesStream } from './fixtures/chatgpt-plan-responses.js';
 
-it('streams ChatGPT plan inference through the public endpoint with its bearer token', async () => {
+it('streams ChatGPT plan inference through the Codex backend with its bearer token', async () => {
   const fetchUpstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => upstreamResponsesStream());
   const model = await createBuiltinOpenAiModel({
     npm: '@ai-sdk/openai', modelId: 'gpt-6.2-sol', apiKey: 'plan-token', authType: 'oauth',
@@ -36,17 +36,19 @@ it('streams ChatGPT plan inference through the public endpoint with its bearer t
   expect(fetchUpstream).toHaveBeenCalledTimes(1);
   const [input, init] = fetchUpstream.mock.calls[0]!;
   const request = new Request(input, init);
-  expect(request.url).toBe('https://api.openai.com/v1/responses');
+  expect(request.url).toBe('https://chatgpt.com/backend-api/codex/responses');
   expect(request.method).toBe('POST');
   expect(request.redirect).toBe('error');
   expect(request.headers.get('authorization')).toBe('Bearer plan-token');
-  expect(request.headers.get('chatgpt-account-id')).toBeNull();
-  expect(request.headers.get('originator')).toBeNull();
-  expect(request.headers.get('version')).toBeNull();
+  expect(request.headers.get('chatgpt-account-id')).toBe('legacy-account');
+  expect(request.headers.get('originator')).toBe('leverframe');
+  expect(request.headers.get('version')).toBe('0.170.0');
+  expect(request.headers.get('session-id')).toBe('session-cache-key');
   expect(request.headers.get('x-openai-internal-codex-responses-lite')).toBeNull();
   const body = await request.json();
   expect(body).toMatchObject({
     model: 'gpt-6.2-sol', stream: true, store: false, prompt_cache_key: 'session-cache-key',
+    include: ['reasoning.encrypted_content'],
     input: expect.arrayContaining([
       expect.objectContaining({ role: 'developer', content: 'Keep responses brief.' }),
       { role: 'user', content: [{ type: 'input_text', text: 'Hello' }] },
@@ -81,7 +83,7 @@ it('keeps top-level instructions for earlier ChatGPT plan models', async () => {
 
   await expect(result.text).resolves.toBe('fixture response');
   expect(fetchUpstream.mock.calls).toEqual([[
-    'https://api.openai.com/v1/responses', expect.objectContaining({ method: 'POST' }),
+    'https://chatgpt.com/backend-api/codex/responses', expect.objectContaining({ method: 'POST' }),
   ]]);
   const [input, init] = fetchUpstream.mock.calls[0]!;
   await expect(new Request(input, init).json()).resolves.toMatchObject({
@@ -107,7 +109,7 @@ it.each([
   await streamText({ model, tools, prompt: 'Hello', maxRetries: 0 }).text;
 
   expect(fetchUpstream.mock.calls).toEqual([[
-    'https://api.openai.com/v1/responses', expect.objectContaining({ method: 'POST' }),
+    'https://chatgpt.com/backend-api/codex/responses', expect.objectContaining({ method: 'POST' }),
   ]]);
   const [input, init] = fetchUpstream.mock.calls[0]!;
   await expect(new Request(input, init).json()).resolves.toMatchObject({
@@ -132,7 +134,7 @@ it('rejects partial ChatGPT plan output when the upstream stream ends before a t
 
   await expect(result.text).rejects.toThrow(/terminal event/i);
   expect(fetchUpstream.mock.calls).toEqual([[
-    'https://api.openai.com/v1/responses', expect.objectContaining({ method: 'POST' }),
+    'https://chatgpt.com/backend-api/codex/responses', expect.objectContaining({ method: 'POST' }),
   ]]);
 });
 
@@ -157,7 +159,7 @@ it.each([
   expect(usage.inputTokens).toBe(1);
   expect(usage.inputTokenDetails.cacheReadTokens).toBe(expectedCacheRead);
   expect(fetchUpstream.mock.calls).toEqual([[
-    'https://api.openai.com/v1/responses', expect.objectContaining({ method: 'POST' }),
+    'https://chatgpt.com/backend-api/codex/responses', expect.objectContaining({ method: 'POST' }),
   ]]);
 });
 
@@ -202,9 +204,9 @@ it('compares Astra responses only within the same session when diagnostics are e
 
     const requests = fetchUpstream.mock.calls.map(([input, init]) => new Request(input, init));
     expect(requests.map(request => [request.url, request.method])).toEqual([
-      ['https://api.openai.com/v1/responses', 'POST'],
-      ['https://api.openai.com/v1/responses', 'POST'],
-      ['https://api.openai.com/v1/responses', 'POST'],
+      ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
+      ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
+      ['https://chatgpt.com/backend-api/codex/responses', 'POST'],
     ]);
     const bodies = await Promise.all(requests.map(request => request.json()));
     expect(bodies.map(body => [body.prompt_cache_key, body.prompt_cache_options?.comparison_response_id])).toEqual([

@@ -1,5 +1,7 @@
 # OpenAI Cache Recovery Implementation Plan
 
+> Superseded on November 19, 2026. Leverframe moved the ChatGPT plan route back to the Codex backend with the Codex device sign-in, because the Sign in with ChatGPT route dropped cache reads from 96 to 98% to 34%. See [backend caching](../../backend-caching.md#chatgpt-plan-route-and-cache-affinity).
+
 > **For agentic workers:** Use the required sub-skill superpowers:subagent-driven-development or superpowers:executing-plans. Track progress with the checkboxes.
 
 **Goal:** Identify actionable OpenAI cache misses and lower fresh-token usage per successful task.

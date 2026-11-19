@@ -1,154 +1,158 @@
-import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { join, relative, resolve } from 'node:path';
-import { beforeAll, expect, it, vi } from 'vitest';
-import { refreshChatGptPlanCredential, runChatGptPlanOAuthFlow } from '../src/oauth/chatgpt-plan.js';
-import { getAppHome } from '../src/paths.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import {
+  extractChatGptAccountId,
+  parseChatGptPlanCredential,
+  refreshChatGptPlanCredential,
+  runChatGptPlanDeviceCodeFlow,
+} from '../src/oauth/chatgpt-codex-login.js';
+import { CODEX_CLIENT_ID, planCredential, retiredSignInCredential } from './fixtures/chatgpt-plan-credential.js';
 
-const clientId = 'oaiapp_test';
 const issuer = 'https://auth.openai.com';
-const tokenEndpoint = issuer + '/api/accounts/oauth/token';
-const directScope = 'chatgpt.tokens.use.direct';
-const key = generateKeyPairSync('rsa', { modulusLength: 2048 });
 
-beforeAll(() => {
-  const home = resolve(process.env.HOME!);
-  const appHome = resolve(getAppHome());
-  expect(appHome).toBe(resolve(process.env.LEVERFRAME_TEST_HOME!));
-  const hostFile = relative(home, join(appHome, 'chatgpt-plan-host-id'));
-  expect(hostFile).toMatch(/^(?:leverframe[/\\])?chatgpt-plan-host-id$/);
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
-function browserEmulator(callbackFields: Record<string, string> = {}) {
-  let authorization: URL;
-  let callbackRequest: Promise<number>;
-  const openBrowser = (url: string) => {
-    authorization = new URL(url);
-    const callback = new URL(authorization.searchParams.get('redirect_uri')!);
-    callback.search = new URLSearchParams({
-      state: authorization.searchParams.get('state')!,
-      code: 'authorization-code',
-      client_id: clientId,
-      ...callbackFields,
-    }).toString();
-    callbackRequest = fetch(callback).then(response => response.status);
-  };
-  return {
-    openBrowser,
-    get authorization() { return authorization; },
-    get callbackRequest() { return callbackRequest; },
-  };
+function token(claims: Record<string, unknown>): string {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return [part({ alg: 'none' }), part(claims), 'signature'].join('.');
 }
 
-function signedIdentity(nonce: string, claims: Record<string, string | number> = {}): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'test-key' })).toString('base64url');
-  const payload = Buffer.from(JSON.stringify({
-    iss: issuer, aud: clientId, exp: Math.floor(Date.now() / 1000) + 120, nonce, sub: 'account-subject',
-    ...claims,
-  })).toString('base64url');
-  const data = header + '.' + payload;
-  return data + '.' + sign('RSA-SHA256', Buffer.from(data), key.privateKey).toString('base64url');
-}
-
-function mockAuthorization(browser: ReturnType<typeof browserEmulator>, claims?: Record<string, string | number>, scope = directScope) {
-  return vi.fn<typeof fetch>()
-    .mockImplementationOnce(async () => Response.json({
-      token_type: 'Bearer', access_token: 'access-token', refresh_token: 'refresh-token', expires_in: 3600, scope,
-      id_token: signedIdentity(browser.authorization.searchParams.get('nonce')!, claims),
-    }))
-    .mockResolvedValueOnce(Response.json({ keys: [{ ...key.publicKey.export({ format: 'jwk' }), kid: 'test-key' }] }));
-}
-
-it('registers with OpenAI and binds the issued credential to the verified account and host', async () => {
-  const browser = browserEmulator();
-  const openAi = mockAuthorization(browser);
-
-  const credential = await runChatGptPlanOAuthFlow({ openBrowser: browser.openBrowser, fetchImpl: openAi, timeoutMs: 2000 });
-
-  expect(await browser.callbackRequest).toBe(200);
-  expect(browser.authorization.origin + browser.authorization.pathname).toBe(issuer + '/api/accounts/authorize');
-  const query = browser.authorization.searchParams;
-  expect(Object.fromEntries(query)).toMatchObject({
-    client_id: 'dynamic_agent_client',
-    agent_name_hint: 'Leverframe',
-    response_type: 'code',
-    resource: 'https://api.openai.com/v1',
-    code_challenge_method: 'S256',
-    ext_agent_host_id: expect.stringMatching(/^urn:uuid:[0-9a-f-]+$/),
-    redirect_uri: expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/auth\/callback$/),
+function fakeOpenAi(pollStatuses: number[], tokens: Record<string, unknown>) {
+  const polls = [...pollStatuses];
+  const openAi = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+    switch (String(url)) {
+      case issuer + '/api/accounts/deviceauth/usercode':
+        return Response.json({ device_auth_id: 'device-fixture', user_code: 'ABCD-1234', interval: '2', expires_in: 600 });
+      case issuer + '/api/accounts/deviceauth/token': {
+        const status = polls.shift() ?? 200;
+        return status === 200
+          ? Response.json({ authorization_code: 'grant-code', code_verifier: 'grant-verifier' })
+          : new Response(null, { status });
+      }
+      case issuer + '/oauth/token':
+        return Response.json(tokens);
+      default:
+        throw new Error('Unexpected request ' + String(url));
+    }
   });
-  expect(query.get('scope')!.split(' ')).toContain(directScope);
-  expect(openAi.mock.calls).toEqual([
-    [tokenEndpoint, expect.objectContaining({ method: 'POST', body: expect.any(URLSearchParams), redirect: 'error' })],
-    [issuer + '/.well-known/jwks.json', expect.objectContaining({ signal: expect.any(AbortSignal), redirect: 'error' })],
+  vi.stubGlobal('fetch', openAi);
+  return openAi;
+}
+
+function requestBodies(openAi: ReturnType<typeof fakeOpenAi>) {
+  return openAi.mock.calls.map(([url, init]) => [String(url), String(init?.body)]);
+}
+
+it('signs in through the Codex device code and stores the ChatGPT account from the token claims', async () => {
+  const idToken = token({ 'https://api.openai.com/auth': { chatgpt_account_id: 'chatgpt-account-claims' } });
+  const openAi = fakeOpenAi([403, 404], {
+    access_token: 'device-access', refresh_token: 'device-refresh', id_token: idToken, expires_in: 3600,
+  });
+  const shown = vi.fn();
+  const sleep = vi.fn(async (_ms: number) => {});
+
+  const credential = await runChatGptPlanDeviceCodeFlow(shown, { sleep, now: () => 1_000 });
+
+  expect(shown.mock.calls).toEqual([[{ url: issuer + '/codex/device', userCode: 'ABCD-1234' }]]);
+  expect(sleep.mock.calls).toEqual([[5_000], [5_000]]);
+  expect(requestBodies(openAi)).toEqual([
+    [issuer + '/api/accounts/deviceauth/usercode', JSON.stringify({ client_id: CODEX_CLIENT_ID })],
+    [issuer + '/api/accounts/deviceauth/token', JSON.stringify({ device_auth_id: 'device-fixture', user_code: 'ABCD-1234' })],
+    [issuer + '/api/accounts/deviceauth/token', JSON.stringify({ device_auth_id: 'device-fixture', user_code: 'ABCD-1234' })],
+    [issuer + '/api/accounts/deviceauth/token', JSON.stringify({ device_auth_id: 'device-fixture', user_code: 'ABCD-1234' })],
+    [issuer + '/oauth/token', new URLSearchParams({
+      grant_type: 'authorization_code', code: 'grant-code', redirect_uri: issuer + '/deviceauth/callback',
+      client_id: CODEX_CLIENT_ID, code_verifier: 'grant-verifier',
+    }).toString()],
   ]);
-  const exchange = openAi.mock.calls[0]![1]!.body as URLSearchParams;
-  expect(Object.fromEntries(exchange)).toEqual({
-    grant_type: 'authorization_code', client_id: clientId, code: 'authorization-code',
-    redirect_uri: query.get('redirect_uri'), resource: 'https://api.openai.com/v1', code_verifier: expect.any(String),
-  });
-  expect(createHash('sha256').update(exchange.get('code_verifier')!).digest('base64url')).toBe(query.get('code_challenge'));
   expect(credential).toMatchObject({
-    type: 'oauth', access: 'access-token', refresh: 'refresh-token', accountId: clientId,
-    providerData: { clientId, hostId: query.get('ext_agent_host_id'), subject: 'account-subject', scopes: [directScope] },
+    type: 'oauth', access: 'device-access', refresh: 'device-refresh',
+    accountId: 'chatgpt-account-claims', providerData: { clientId: CODEX_CLIENT_ID },
+  });
+  expect(parseChatGptPlanCredential(JSON.stringify(credential))).toEqual(credential);
+});
+
+it('stops polling and skips the token exchange when authorization fails', async () => {
+  const openAi = fakeOpenAi([500], { access_token: 'unused' });
+
+  await expect(runChatGptPlanDeviceCodeFlow(() => {}, { sleep: async () => {}, now: () => 1_000 }))
+    .rejects.toThrow('ChatGPT device authorization failed (500)');
+
+  expect(openAi.mock.calls.map(([url]) => String(url))).not.toContain(issuer + '/oauth/token');
+});
+
+it('gives up when the device code expires before the user approves it', async () => {
+  let clock = 0;
+  const openAi = fakeOpenAi(Array(1_000).fill(403), { access_token: 'unused' });
+
+  await expect(runChatGptPlanDeviceCodeFlow(() => {}, {
+    now: () => clock,
+    sleep: async ms => { clock += ms; },
+  })).rejects.toThrow('ChatGPT device authorization timed out');
+
+  expect(clock).toBe(600_000);
+  expect(openAi.mock.calls.map(([url]) => String(url))).not.toContain(issuer + '/oauth/token');
+});
+
+it.each([
+  { label: 'the top-level claim', claims: { chatgpt_account_id: 'account-top' }, expected: 'account-top' },
+  { label: 'the OpenAI auth claim', claims: { 'https://api.openai.com/auth': { chatgpt_account_id: 'account-auth' } }, expected: 'account-auth' },
+  { label: 'an organization list without an account claim', claims: { organizations: [{ id: 'org-first' }] }, expected: undefined },
+  { label: 'no account claim', claims: { sub: 'user' }, expected: undefined },
+])('reads the ChatGPT account from $label', ({ claims, expected }) => {
+  expect(extractChatGptAccountId({ access_token: token(claims) })).toBe(expected);
+});
+
+it('prefers the identity token account over the access token account', () => {
+  expect(extractChatGptAccountId({
+    id_token: token({ chatgpt_account_id: 'from-identity' }),
+    access_token: token({ chatgpt_account_id: 'from-access' }),
+  })).toBe('from-identity');
+});
+
+it('refreshes with the Codex client and keeps the stored refresh token and account when the response omits them', async () => {
+  const refresh = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+    Response.json({ access_token: 'renewed-access', expires_in: 3600 }));
+  vi.stubGlobal('fetch', refresh);
+
+  const renewed = await refreshChatGptPlanCredential(planCredential('old-access', 'kept', { refresh: 'old-refresh' }));
+
+  expect(refresh.mock.calls.map(([url, init]) => [String(url), String(init?.body)])).toEqual([[
+    issuer + '/oauth/token',
+    new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'old-refresh', client_id: CODEX_CLIENT_ID }).toString(),
+  ]]);
+  expect(renewed).toMatchObject({
+    access: 'renewed-access', refresh: 'old-refresh', accountId: 'chatgpt-account-kept', providerData: { clientId: CODEX_CLIENT_ID },
   });
 });
 
-it('refuses a callback with a mismatched state before exchanging its code', async () => {
-  const browser = browserEmulator({ state: 'unrelated-attempt' });
-  const openAi = vi.fn<typeof fetch>();
+it('takes a rotated refresh token and a new account claim from the refresh response', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    access_token: token({ chatgpt_account_id: 'account-switched' }), refresh_token: 'rotated-refresh', expires_in: 3600,
+  })));
 
-  await expect(runChatGptPlanOAuthFlow({ openBrowser: browser.openBrowser, fetchImpl: openAi, timeoutMs: 2000 }))
-    .rejects.toThrow(/state did not match/i);
+  const renewed = await refreshChatGptPlanCredential(planCredential('old-access', 'previous'));
 
-  expect(await browser.callbackRequest).toBe(400);
+  expect(renewed).toMatchObject({ refresh: 'rotated-refresh', accountId: 'account-switched' });
+});
+
+it('refuses to refresh a retired Sign in with ChatGPT credential without contacting OpenAI', async () => {
+  const openAi = vi.fn();
+  vi.stubGlobal('fetch', openAi);
+
+  await expect(refreshChatGptPlanCredential(retiredSignInCredential('retired-access', 'old')))
+    .rejects.toThrow(/retired sign-in/);
+
   expect(openAi).not.toHaveBeenCalled();
 });
 
-it.each<Record<string, string | number>>([
-  { nonce: 'nonce-from-another-attempt' },
-  { aud: 'oaiapp_another' },
-  { iss: 'https://example.invalid' },
-  { exp: 1 },
-])('rejects a signed identity with invalid claims %j', async claims => {
-  const browser = browserEmulator();
-  const openAi = mockAuthorization(browser, claims);
-
-  await expect(runChatGptPlanOAuthFlow({ openBrowser: browser.openBrowser, fetchImpl: openAi, timeoutMs: 2000 }))
-    .rejects.toThrow(/invalid ChatGPT identity token/i);
-
-  expect(await browser.callbackRequest).toBe(200);
-  expect(openAi.mock.calls.map(([url]) => url)).toEqual([tokenEndpoint, issuer + '/.well-known/jwks.json']);
-});
-
-it('requires the ChatGPT plan scope in the token grant', async () => {
-  const browser = browserEmulator();
-  const openAi = mockAuthorization(browser, {}, 'openid profile');
-
-  await expect(runChatGptPlanOAuthFlow({ openBrowser: browser.openBrowser, fetchImpl: openAi, timeoutMs: 2000 }))
-    .rejects.toThrow(/did not grant ChatGPT plan permission/i);
-
-  expect(await browser.callbackRequest).toBe(200);
-  expect(openAi.mock.calls.map(([url]) => url)).toEqual([tokenEndpoint]);
-});
-
-it('refreshes using the issued client and keeps the registered account with rotating tokens', async () => {
-  const providerData = {
-    clientId, hostId: 'urn:uuid:123e4567-e89b-42d3-a456-426614174000', subject: 'account-subject', scopes: [directScope],
-  };
-  const openAi = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
-    token_type: 'Bearer', access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600,
-  }));
-
-  const refreshed = await refreshChatGptPlanCredential({
-    type: 'oauth', accountId: clientId, access: 'old-access', refresh: 'old-refresh', expires: 0, providerData,
-  }, openAi);
-
-  expect(openAi.mock.calls).toEqual([[tokenEndpoint, expect.objectContaining({
-    method: 'POST', body: new URLSearchParams({
-      grant_type: 'refresh_token', client_id: clientId, refresh_token: 'old-refresh', resource: 'https://api.openai.com/v1',
-    }),
-    redirect: 'error',
-  })]]);
-  expect(refreshed).toMatchObject({ accountId: clientId, type: 'oauth', access: 'new-access', refresh: 'new-refresh', providerData });
-  expect(refreshed.expires).toBeGreaterThan(Date.now());
+it.each([
+  { label: 'a retired Sign in with ChatGPT credential', raw: JSON.stringify(retiredSignInCredential('a', 'b')) },
+  { label: 'a Codex credential without a refresh token', raw: JSON.stringify(planCredential('a', 'b', { refresh: '' })) },
+  { label: 'a raw key', raw: 'raw-key' },
+  { label: 'a credential that never expires', raw: JSON.stringify(planCredential('a', 'b')).replace(/"expires":\d+/, '"expires":1e999') },
+  { label: 'a credential with an expiry below every date', raw: JSON.stringify(planCredential('a', 'b')).replace(/"expires":\d+/, '"expires":-1e999') },
+])('does not accept $label as a ChatGPT plan credential', ({ raw }) => {
+  expect(parseChatGptPlanCredential(raw)).toBeNull();
 });

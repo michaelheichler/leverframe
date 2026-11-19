@@ -82,7 +82,7 @@ function readCacheDiagnostics(lines: string[]) {
   return lines.filter(line => line.startsWith(cacheLog)).map(line => JSON.parse(line.slice(cacheLog.length)));
 }
 
-const responsesPost = ['https://api.openai.com/v1/responses', 'POST'];
+const responsesPost = ['https://chatgpt.com/backend-api/codex/responses', 'POST'];
 
 it.each(['gpt-6.2-astra', 'gpt-6-luna'])('records local cache diagnostics for %s without sending a comparison by default', async modelId => {
   const session = await openDiagnosticSession({ modelId });

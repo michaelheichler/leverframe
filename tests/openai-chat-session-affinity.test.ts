@@ -26,6 +26,35 @@ it('keeps one session affinity key across turns and separates distinct sessions'
   expect(JSON.stringify(firstTurn)).not.toContain(firstSession);
 });
 
+function threadHeader(body: OpenAiRequest, claudeSessionId?: string) {
+  return translateOpenAiRequest(body, { openAiOAuth: true, claudeSessionId }).headers?.['thread-id'];
+}
+
+const chatSession = '7f4c572b-f0e3-4df1-b359-6d6d9824c901';
+
+it('sends a hashed conversation thread with an OAuth chat request that carries a session', () => {
+  const thread = threadHeader(request('first turn'), chatSession);
+
+  expect(thread).toMatch(/^relay-thread-[0-9a-f]{32}$/);
+  expect(thread).not.toContain(chatSession);
+});
+
+it('keeps the chat thread across later turns of the same conversation', () => {
+  const later: OpenAiRequest = { model: 'fixture-chat-model', messages: [
+    { role: 'user', content: 'first turn' }, { role: 'assistant', content: 'done' }, { role: 'user', content: 'next turn' },
+  ] };
+
+  expect(threadHeader(later, chatSession)).toBe(threadHeader(request('first turn'), chatSession));
+});
+
+it('starts a separate chat thread for a different first user message', () => {
+  expect(threadHeader(request('another task'), chatSession)).not.toBe(threadHeader(request('first turn'), chatSession));
+});
+
+it('sends no chat thread header without a session', () => {
+  expect(threadHeader(request('first turn'))).toBeUndefined();
+});
+
 it('uses a deterministic prefix key when session metadata is malformed', () => {
   const requestBody: OpenAiRequest = {
     model: 'fixture-chat-model',

@@ -1,5 +1,7 @@
 # OpenAI cache recovery design
 
+> Superseded on November 19, 2026. Leverframe moved the ChatGPT plan route back to the Codex backend with the Codex device sign-in, because the Sign in with ChatGPT route dropped cache reads from 96 to 98% to 34%. See [backend caching](../../backend-caching.md#chatgpt-plan-route-and-cache-affinity).
+
 Lower fresh input and plan allowance per resolved task across Leverframe's ChatGPT Plan workloads. Start with Home Assistant on Astra, where the November 19 snapshot recorded 21.05 million fresh input tokens. Keep Luna separate from Astra. The Luna sample ran at max effort and produced 157,334 output tokens in 34 requests. Retain Anthropic and OpenCode Go as route-specific comparisons.
 
 ## Global constraints

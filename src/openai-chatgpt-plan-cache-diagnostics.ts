@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHmac, randomBytes } from 'node:crypto';
 import { compareChatGptPlanPrefixes, fingerprintChatGptPlanPrefix } from './openai-chatgpt-plan-cache-prefix.js';
+import { CONVERSATION_KEY } from './openai-chatgpt-plan-headers.js';
 
-const SESSION_CACHE_KEY = /^relay-session-[0-9a-f]{32}$/;
 const RESPONSE_ID = /^resp_[A-Za-z0-9_-]{1,192}$/;
 const REQUEST_ID = /^req_[A-Za-z0-9_-]{1,192}$/;
 const MAX_SESSIONS = 64;
@@ -25,7 +25,7 @@ export type ChatGptPlanCompletedResponse = {
 };
 
 function sessionCacheKey(value: unknown): string | undefined {
-  return typeof value === 'string' && SESSION_CACHE_KEY.test(value) ? value : undefined;
+  return typeof value === 'string' && CONVERSATION_KEY.test(value) ? value : undefined;
 }
 
 function tokenCount(value: unknown): number | undefined {
@@ -90,8 +90,8 @@ export class ChatGptPlanCacheDiagnostics {
     }
   }
 
-  prepare(body: Record<string, unknown>, appendOnlyTools = false): string | undefined {
-    const key = sessionCacheKey(body['prompt_cache_key']);
+  prepare(body: Record<string, unknown>, appendOnlyTools = false, conversationKey?: string): string | undefined {
+    const key = sessionCacheKey(conversationKey ?? body['prompt_cache_key']);
     const request = this.requests.getStore();
     if (!request) return undefined;
     const effort = diagnosticCode((body.reasoning as { effort?: unknown } | undefined)?.effort);

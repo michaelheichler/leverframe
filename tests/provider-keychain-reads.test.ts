@@ -49,7 +49,7 @@ it('loads access and account metadata from one fresh OAuth Keychain read', async
   expect(providers).toHaveLength(1);
   expect(providers[0]).toMatchObject({
     apiKey: 'fixture-access', oauthAccountId: planAccountId('fixture-account'),
-    providerData: expect.objectContaining({ subject: 'fixture-account' }),
+    providerData: { clientId: 'app_EMoamEEZ73f0CkXaXp7hrann' },
   });
   expect(keyring).toHaveBeenCalledTimes(1);
   expect(keyring).toHaveBeenCalledWith({ operation: 'read', service: 'leverframe', account: 'oauth:provider:openai-chatgpt-plan' });

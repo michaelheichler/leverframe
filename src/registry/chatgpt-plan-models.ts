@@ -1,5 +1,6 @@
 import { deriveBrand } from '../models.js';
 import type { CachedModel } from './types.js';
+import { parseClientVersion } from '../openai-chatgpt-plan-client.js';
 
 export interface OpenAiModelEntry {
   id: string;
@@ -18,6 +19,8 @@ export interface OpenAiModelEntry {
   supportsParallelToolCalls?: boolean;
   supportsReasoningToggle?: boolean;
   defaultReasoningEffort?: string;
+  useResponsesLite?: boolean;
+  minimalClientVersion?: string;
 }
 
 function readReasoningEfforts(value: unknown): string[] | undefined {
@@ -74,6 +77,8 @@ function readCapabilityFlags(m: Record<string, unknown>): Omit<OpenAiModelEntry,
     defaultReasoningEffort: typeof m.default_reasoning_level === 'string'
       ? m.default_reasoning_level.trim() || undefined
       : undefined,
+    useResponsesLite: bool(m.use_responses_lite),
+    minimalClientVersion: parseClientVersion(m.minimal_client_version),
   };
 }
 
@@ -122,5 +127,7 @@ export function buildDynamicOAuthModel(entry: OpenAiModelEntry): CachedModel {
     supportsReasoningSummaryParameter: entry.supportsReasoningSummaryParameter,
     supportsParallelToolCalls: entry.supportsParallelToolCalls,
     supportsReasoningToggle: entry.supportsReasoningToggle,
+    useResponsesLite: entry.useResponsesLite,
+    minimalClientVersion: entry.minimalClientVersion,
   };
 }

@@ -1,8 +1,8 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { CONVERSATION_KEY } from './openai-chatgpt-plan-headers.js';
 
 const MAX_SESSIONS = 32;
 const MAX_INPUT_ITEMS = 4096;
-const SESSION_KEY = /^relay-session-[0-9a-f]{32}$/;
 
 type LocalTool = { name: string };
 type Declaration = { position: number; names: string[] };
@@ -39,9 +39,9 @@ export function createAppendOnlyTools() {
   const sessions = new Map<string, ToolHistory>();
   const digestKey = randomBytes(32);
   const hash = (value: unknown) => createHmac('sha256', digestKey).update(JSON.stringify(value)).digest('hex');
-  return (body: Record<string, unknown>, namespaceName: string): void => {
-    const session = body.prompt_cache_key;
-    if (typeof session !== 'string' || !SESSION_KEY.test(session)) return;
+  return (body: Record<string, unknown>, namespaceName: string, conversationKey?: string): void => {
+    const session = conversationKey ?? body.prompt_cache_key;
+    if (typeof session !== 'string' || !CONVERSATION_KEY.test(session)) return;
     const key = JSON.stringify([body.model, session]);
     const input = body.input;
     const [namespace, ...hosted] = Array.isArray(body.tools) ? body.tools : [];

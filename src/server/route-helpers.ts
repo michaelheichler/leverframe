@@ -243,6 +243,8 @@ export async function getOrInitLanguageModel(
     templateId: model.templateId,
     authType: model.authType,
     oauthAccountId: model.oauthAccountId,
+    useResponsesLite: model.useResponsesLite,
+    minimalClientVersion: model.minimalClientVersion,
     providerData: model.providerData,
     headers: model.headers,
   }));

@@ -124,7 +124,7 @@ export async function forwardSdkFetchToLocal(
 ): Promise<Response> {
   const sourceRequest = input instanceof Request ? input : undefined;
   const url = new URL(sourceRequest?.url ?? String(input));
-  if (url.hostname !== 'api.openai.com') {
+  if (url.hostname !== 'api.openai.com' && url.hostname !== 'chatgpt.com') {
     throw new Error(`Unexpected non-OpenAI request in local fixture: ${url.hostname}`);
   }
   const headers = new Headers(init?.headers ?? sourceRequest?.headers);

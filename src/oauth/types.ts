@@ -4,7 +4,6 @@ export interface StoredOAuthCredential {
   type: 'oauth';
   access: string;
   refresh: string;
-  idToken?: string;
 
   expires: number;
   accountId?: string;

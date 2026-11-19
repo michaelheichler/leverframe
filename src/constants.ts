@@ -5,7 +5,7 @@ import pkg from '../package.json' with { type: 'json' };
 import type { ModelFormat } from './types.js';
 
 export const OPENAI_CHATGPT_PLAN_PROVIDER_ID = 'openai-chatgpt-plan';
-export const OPENAI_CHATGPT_PLAN_BASE_URL = 'https://api.openai.com/v1';
+export const OPENAI_CHATGPT_PLAN_BASE_URL = 'https://chatgpt.com/backend-api/codex';
 export const ANTHROPIC_API_ORIGIN = 'https://api.anthropic.com';
 export const ROUTING_ACTIVE_ENV = 'LEVERFRAME_ROUTING_ACTIVE';
 export const ROUTING_ACTIVE_VALUE = '1';

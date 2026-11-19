@@ -200,11 +200,11 @@ it('fails over the server translated ChatGPT OAuth route with resolved account m
     expect(await response.text()).toContain('OAuth fixture response');
     expect(upstream.calls).toEqual([
       {
-        authorization: 'Bearer oauth-alpha-access', accountId: undefined,
+        authorization: 'Bearer oauth-alpha-access', accountId: 'chatgpt-account-oauth-alpha-account',
         model: 'gpt-4o-mini', path: expect.stringContaining('/responses'),
       },
       {
-        authorization: 'Bearer oauth-beta-access', accountId: undefined,
+        authorization: 'Bearer oauth-beta-access', accountId: 'chatgpt-account-oauth-beta-account',
         model: 'gpt-4o-mini', path: expect.stringContaining('/responses'),
       },
     ]);

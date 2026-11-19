@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { _credentialStoreInternals } from '../src/credential-store.js';
 import { resolveProviderAccountAuth, saveProviderCredential } from '../src/env.js';
-import * as chatgptPlan from '../src/oauth/chatgpt-plan.js';
+import * as chatgptPlan from '../src/oauth/chatgpt-codex-login.js';
 import { planCredential } from './fixtures/chatgpt-plan-credential.js';
 import type { StoredOAuthCredential } from '../src/oauth/types.js';
 import { migrateProviderAccounts } from '../src/registry/migrate.js';

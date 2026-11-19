@@ -93,6 +93,8 @@ export function cachedModelToLocal(
     supportsReasoningSummaryParameter: cached.supportsReasoningSummaryParameter,
     supportsParallelToolCalls: cached.supportsParallelToolCalls,
     supportsReasoningToggle: cached.supportsReasoningToggle,
+    useResponsesLite: cached.useResponsesLite,
+    minimalClientVersion: cached.minimalClientVersion,
     supportsPromptCacheBreakpoints: cached.supportsPromptCacheBreakpoints,
     interleavedReasoningField: cached.interleavedReasoningField,
   };

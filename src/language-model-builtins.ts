@@ -8,6 +8,8 @@ import { createAnthropicCacheTransport } from './anthropic-cache-transport.js';
 import { isCanonicalOpenAiBaseUrl, recordOpenAiEndpoint } from './openai-endpoint-provenance.js';
 import { createChatGptPlanFetch, requireChatGptPlanTerminalEvent } from './openai-chatgpt-plan-transport.js';
 import { createChatGptPlanCacheDiagnostics } from './openai-chatgpt-plan-cache-diagnostics.js';
+import { extractChatGptAccountId } from './oauth/chatgpt-codex-login.js';
+import { chatGptPlanClientVersion, type ChatGptPlanModelProfile } from './openai-chatgpt-plan-client.js';
 
 function withDeveloperInstructions(model: LanguageModelV4): LanguageModelV4 {
   return wrapLanguageModel({
@@ -26,22 +28,29 @@ function withDeveloperInstructions(model: LanguageModelV4): LanguageModelV4 {
   });
 }
 
+async function createChatGptPlanModel(spec: ProviderModelSpec): Promise<LanguageModel> {
+  const { createOpenAI } = await import('@ai-sdk/openai');
+  if (spec.authType !== 'oauth' || !spec.apiKey.trim()) {
+    throw new TypeError('ChatGPT plan inference requires the ChatGPT Codex sign-in.');
+  }
+  const cacheDiagnostics = process.env['LEVERFRAME_OPENAI_CACHE_DIAGNOSTICS'];
+  const diagnostics = cacheDiagnostics === '0' ? undefined : createChatGptPlanCacheDiagnostics(
+    spec.modelId, cacheDiagnostics === '1' && /^gpt-6\.2(?:-|$)/.test(spec.modelId),
+  );
+  const profile: ChatGptPlanModelProfile = {
+    clientVersion: chatGptPlanClientVersion(spec.minimalClientVersion), responsesLite: spec.useResponsesLite === true,
+  };
+  const auth = { accessToken: spec.apiKey, accountId: extractChatGptAccountId({ access_token: spec.apiKey }) ?? spec.oauthAccountId };
+  const model = createOpenAI({
+    apiKey: spec.apiKey, baseURL: OPENAI_CHATGPT_PLAN_BASE_URL, fetch: createChatGptPlanFetch(auth, spec.fetch, diagnostics, profile),
+  }).responses(spec.modelId);
+  return requireChatGptPlanTerminalEvent(model, diagnostics);
+}
+
 /** Because OpenAI keeps distinct chat and Responses APIs. */
 export async function createBuiltinOpenAiModel(spec: ProviderModelSpec, useResponsesEndpoint: boolean): Promise<LanguageModel> {
+  if (spec.providerId === OPENAI_CHATGPT_PLAN_PROVIDER_ID) return createChatGptPlanModel(spec);
   const { createOpenAI } = await import('@ai-sdk/openai');
-  if (spec.providerId === OPENAI_CHATGPT_PLAN_PROVIDER_ID) {
-    if (spec.authType !== 'oauth' || !spec.apiKey.trim()) {
-      throw new TypeError('ChatGPT plan inference requires Sign in with ChatGPT.');
-    }
-    const cacheDiagnostics = process.env['LEVERFRAME_OPENAI_CACHE_DIAGNOSTICS'];
-    const diagnostics = cacheDiagnostics === '0' ? undefined : createChatGptPlanCacheDiagnostics(
-      spec.modelId, cacheDiagnostics === '1' && /^gpt-6\.2(?:-|$)/.test(spec.modelId),
-    );
-    const model = createOpenAI({
-      apiKey: spec.apiKey, baseURL: OPENAI_CHATGPT_PLAN_BASE_URL, fetch: createChatGptPlanFetch(spec.apiKey, spec.fetch, diagnostics),
-    }).responses(spec.modelId);
-    return requireChatGptPlanTerminalEvent(model, diagnostics);
-  }
   if (spec.authType === 'oauth') {
     throw new TypeError('Use openai-chatgpt-plan for OpenAI OAuth.');
   }

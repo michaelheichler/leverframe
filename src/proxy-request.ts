@@ -107,6 +107,8 @@ export interface ProxyRoute {
   supportsReasoningSummaryParameter?: boolean;
   supportsParallelToolCalls?: boolean;
   supportsReasoningToggle?: boolean;
+  useResponsesLite?: boolean;
+  minimalClientVersion?: string;
   supportsPromptCacheBreakpoints?: boolean;
   interleavedReasoningField?: string;
 
