@@ -45,7 +45,7 @@ GitNexus indexes this project as **leverframe** (17880 symbols, 50354 relationsh
 
 ## Project
 
-Leverframe bridges Claude Code to OpenAI-compatible providers. It ships as `@michaelheichler/leverframe`, an ESM TypeScript package built with tsup. It needs Node 22 or newer and pnpm, and `.nvmrc` pins the local Node version.
+Leverframe bridges Claude Code to OpenAI-compatible providers. It ships as `@michaelheichler/leverframe`, an ESM TypeScript package built with tsup. It needs Node 26.13.1 or newer and pnpm, and `.nvmrc` pins the local Node version.
 
 ### Build
 

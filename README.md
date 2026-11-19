@@ -23,7 +23,7 @@ Use Claude Code with models from other providers. Leverframe handles authenticat
 
 ## Install
 
-Use Node.js 22 or newer and pnpm 10.34.5. Install Claude Code separately to use its harness, and bring your own provider access.
+Use Node.js 26.13.1 or newer and pnpm 10.34.5. Install Claude Code separately to use its harness, and bring your own provider access.
 
 ```bash
 git clone --branch v0.5.8 --single-branch https://github.com/michaelheichler/leverframe.git
