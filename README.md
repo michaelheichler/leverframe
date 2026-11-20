@@ -6,7 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/tag/michaelheichler/leverframe?sort=semver&label=release&color=ff9f43)](https://github.com/michaelheichler/leverframe/tags)
 [![CI](https://github.com/michaelheichler/leverframe/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/michaelheichler/leverframe/actions/workflows/ci.yml)
-[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22-334155)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D26.13.1-334155)](https://nodejs.org/)
 [![License MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
 Use Claude Code with models from other providers. Leverframe handles authentication, model discovery, and request translation while Claude Code manages the conversation, tools, skills, and agents. It also serves local Anthropic and OpenAI-compatible endpoints for other clients.
