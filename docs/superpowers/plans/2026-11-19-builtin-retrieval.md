@@ -78,14 +78,52 @@ The picker provides a transport precedent, not the injection site. `$R/src/patch
 
 **Files:** new `$R/src/retrieval/turn-signals.ts`, `$R/src/retrieval/rank-locations.ts`, `$R/src/retrieval/render-packet.ts` and `$R/src/retrieval/gitnexus-signal.ts`. Keep `$R/src/retrieval/stdio-server.ts` out of the runtime path.
 
-- [ ] Observe completed tool-use and tool-result pairs. Use the patched client's existing history for direct launches. Where the proxy already sees those pairs, use a bounded, read-only observer before translation. Neither observer changes the request. Deduplicate by session and tool-use ID, including retries and repeated full histories. Scope learning to the trusted workspace and session.
+- **Moved to Phase 3:** Wire the client-history and proxy observers when the launch and session context are available.
 - [ ] A successful **Read** gives its path or range a small boost. A successful **Edit or Write** invalidates the old hash immediately and gives the verified new version a stronger boost. A successful **Grep** contributes a few literal identifier or word terms and confirmed result paths, not an executable pattern. A **failed test** contributes only recognized workspace-relative paths, line numbers and bounded diagnostic terms from its result. Do not treat arbitrary shell output as file authority. Never retain raw commands, output, prompts, credentials or source in the signal log.
 - [ ] Start with fixed, testable bounds. Inspect at most 8 KiB of a result in memory, extract at most eight terms and four paths, keep at most 64 distinct observations for eight human turns, and halve their weight after four turns. Count a repeated signal once per path and turn. Use signals to reorder a lexical shortlist, not to admit unrelated files. Cap the combined boost to moving a result up two places. An exact eligible path match still wins. Keep observations in RAM. Persist verified code records, not a user's activity history.
-- [ ] Allow one optional GitNexus tie-breaker when a **preexisting fresh** local index supplies a recognized, bounded symbol or definition record. Validate root, format, `lastCommit` against HEAD and `fileHashes[path]` against current eligible bytes. Treat dirty candidate paths separately. Read metadata as untrusted data. Do not execute workspace `.gitnexus/run.cjs`, install a CLI, start an MCP server, load a native graph library, create an index or return GitNexus snippets. If there is no supported read-only record format, ship the lexical path and mark the tie-breaker unavailable. Absence, staleness and timeout must give exactly the built-in result.
+- **GitNexus tie-breaker unavailable:** the local metadata confirms file hashes but supplies no supported symbol or definition record. Keep the metadata reader separate and do not pass a graph signal to ranking.
+- **Lexical recall decision:** keep Porter stemming and the best chunk per file. Weight test and documentation paths by 0.5 in SQL before LIMIT 64, except for explicit test or documentation queries. Do not boost a repository-specific source directory, cap directories, or exclude Markdown.
+
+**QA comparison, 2026-11-20.** Historical QA used 13 source-target prompts. Cells show file hits at 3 / 12, not percentages. Held means the five held-out source prompts.
+
+| QA variant | Full | Full held | src | src held |
+|---|---:|---:|---:|---:|
+| Baseline | 1/5 | 0/2 | 5/9 | 3/4 |
+| Test/docs ×0.5 or ×0.25 | 6/7 | 3/3 | 5/9 | 3/4 |
+| Test/docs ×0.75 or src ×1.25 | 4/6 | 1/3 | 5/9 | 3/4 |
+| src ×1.5 | 5/7 | 2/3 | 5/9 | 3/4 |
+| src ×2 | 6/7 | 3/3 | 5/9 | 3/4 |
+| Top-level cap 2 | 1/2 | 0/0 | 4/4 | 2/2 |
+| Top-level cap 4 | 1/6 | 0/3 | 5/5 | 3/3 |
+| Top-level cap 6 | 1/6 | 0/3 | 5/6 | 3/3 |
+| Two-level cap 2 | 1/5 | 0/2 | 4/5 | 2/2 |
+| Exclude Markdown | 1/5 | 0/2 | 5/9 | 3/4 |
+| Exclude Markdown plus ×0.5 | 6/7 | 3/3 | 5/9 | 3/4 |
+
+**Fresh paired SQL comparison:** Node 26.13.1, identical admitted records in both arms, 64 chunks before file deduplication, 3 warmups and 30 timed queries per prompt. This isolates the SQL prior, not worker IPC. Unlike historical QA, the selected prior does not demote every Markdown file.
+
+| Corpus and arm | Original 13 | Held 5 (subset) | New test/docs 5 | All 18 | Warm p50 |
+|---|---:|---:|---:|---:|---:|
+| Full (978), before | 1/5 | 0/2 | 3/4 | 4/9 | 2.233 ms |
+| Full, after | 5/7 | 3/3 | 3/4 | 8/11 | 2.185 ms |
+| src (386), before | 5/9 | 3/4 | 0/0 | 5/9 | 0.567 ms |
+| src, after | 5/9 | 3/4 | 0/0 | 5/9 | 0.600 ms |
+
+New prompts and verified targets, fixed before scoring. The ranks below were identical in both full-corpus arms. All five targets are outside src, so neither src-only arm can return them.
+
+| Prompt | Target | Rank |
+|---|---|---:|
+| Which test checks a workspace file swapped for an outside symlink? | `tests/workspace-index.test.ts` | 1 |
+| Which test refuses a symlink at the encrypted snapshot path? | `tests/retrieval-index-store.test.ts` | 1 |
+| Which docs describe retrying a wrapped upstream outage without changing the serialized body? | `docs/TRANSPORT-CONTRACTS.md` | 1 |
+| Which docs describe free-only filtering and template alias discovery for Zen? | `docs/PROVIDER-CONTRACTS.md` | 4 |
+| Which test checks exact replay after temporary account authentication failures? | `tests/account-pool-transient-auth-retry.test.ts` | outside 12 |
+
+The prior improved implementation recall without moving the five explicit test/docs queries. This set does not measure implicit requests for documentation. One explicit test query still missed the top 12. These results support the ranking decision, not a Phase 2 runtime sign-off.
 - [ ] Render at most three distinct locations. Put `relative/path:start-end` first and at most two short source lines beneath it. Label the block as untrusted workspace excerpts. Escape control characters and delimiter-like text. Use fixed separators, LF, deterministic tie breaks by relative path bytes and line number, and no timestamps, scores, absolute paths or session IDs. Cap the **whole block**, including label and framing, at 1,536 UTF-8 bytes. Drop complete low-ranked rows first. Never split a code point. Emit nothing for weak matches, already supplied unchanged locations with no new relevance, or a budget too small for one useful location.
 - [ ] Freeze the result for that submission, including an empty result. Later prompts may get different results. History, continued tool calls and retries must never make Leverframe regenerate a packet.
 
-**Tests by `adw-test-writer`:** each signal changes the intended rank, bounds and decay hold, errors and replay do not add weight, learned paths never bypass access checks, fresh graph metadata only breaks ties, and missing graph support is byte-equivalent to baseline. Golden packet tests cover Unicode, hostile source text, long paths, deduplication, tie order, abstention and exact byte caps.
+**Tests by `adw-test-writer`:** each signal changes the intended rank, bounds and decay hold, errors and replay do not add weight, learned paths never bypass access checks, metadata alone never breaks ties, and missing graph support is byte-equivalent to baseline. Golden packet tests cover Unicode, hostile source text, long paths, deduplication, tie order, abstention and exact byte caps.
 
 **Verification:** `pnpm exec vitest run tests/retrieval-turn-signals.test.ts tests/retrieval-ranking.test.ts tests/retrieval-packet.test.ts tests/retrieval-gitnexus-signal.test.ts`. Compare lexical-only and learned rankings on held-out behaviour prompts. Record snippet bytes as well as accuracy.
 
@@ -97,6 +135,7 @@ The picker provides a transport precedent, not the injection site. `$R/src/patch
 
 **Files:** `$R/src/claude-http-launch.ts`, `$R/src/claude-endpoint-launch.ts`, `$R/src/http-proxy/proxy-server.ts`, `$R/src/proxy-handler.ts`, new `$R/src/retrieval/control-route.ts` and `$R/src/patch-transforms-retrieval.ts`. Register the site through `$R/src/patch-transforms.ts`, `$R/src/claude-model-integration.ts`, `$R/src/patcher.ts` and `$R/src/patch-reconcile.ts`.
 
+- [ ] Observe completed tool-use and tool-result pairs. Use the patched client's existing history for direct launches. Where the proxy already sees those pairs, use a bounded, read-only observer before translation. Neither observer changes the request. Deduplicate by session and tool-use ID, including retries and repeated full histories. Scope learning to the trusted workspace and session.
 - [ ] Add `POST /v1/leverframe/retrieval` on the existing launch-owned loopback listener. Use a dedicated ephemeral retrieval capability bound to the launch and workspace. Pass an explicit numeric loopback origin and capability to the child. Clear inherited retrieval credentials on nested launches. Never use provider credentials, put the prompt in a URL, follow redirects or accept an arbitrary callback host.
 - [ ] Register the local handler alongside context selection in the MITM proxy and endpoint proxy, before generic forwarding. A direct endpoint launch may have no proxy handle. For that case use a launch-owned loopback control listener only, with the same handler and teardown. Do not redirect inference through it. `$R/src/server/router.ts` serves a separately configured provider server. Do not expose workspace reads on that server's general API or derive a workspace from a remote request.
 - [ ] Validate method, local socket and Host, capability, request schema, body cap and response cap before doing work. Accept bounded query text and submission identity, never a caller-selected root or arbitrary file-read request. Use a short absolute deadline, initially 100 ms for the whole warm lookup, and a bounded queue. No retry on failure. Refused, busy, late, disabled or unavailable means unchanged user input. A late response must not attach to another turn. Close the listener, timers and worker with the child.

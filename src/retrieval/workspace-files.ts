@@ -59,7 +59,7 @@ export async function readFileBytes(root: string, path: string): Promise<Buffer 
   }
 }
 
-export function workspaceGit(directory: string) {
+export function workspaceGit(directory: string, timeout = 10_000) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')),
   );
@@ -68,7 +68,7 @@ export function workspaceGit(directory: string) {
     cwd: directory,
     env,
     maxBuffer: 16 * 1024 * 1024,
-    timeout: 10_000,
+    timeout,
   })).stdout;
 }
 

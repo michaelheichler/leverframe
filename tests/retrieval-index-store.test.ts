@@ -257,3 +257,18 @@ it('deletes an expired snapshot of another workspace when it saves', async () =>
 
   expect(existsSync(expired)).toBe(false);
 });
+
+it.each([
+  ['a string in place of the chunk list', { path: 'src/a.ts', sha256: sha256('a'), chunks: 'x'.repeat(40) }],
+  ['a long string in place of the chunk list', { path: 'src/a.ts', sha256: sha256('a'), chunks: 'x'.repeat(600_000) }],
+  ['a number in place of a record', 42],
+])('rejects or discards an authenticated snapshot that holds %s', async (_case, malformed) => {
+  const root = scratchDirectory('workspaces');
+  const keyring = fakeKeyring();
+  await (await openStore({ root, keyring })).save([malformed as unknown as IndexFileRecord]);
+  const reopened = await openStore({ root, keyring });
+
+  const outcome = await reopened.load().then(result => result, () => 'rejected');
+
+  expect(['rejected', { status: 'discarded' }]).toContainEqual(outcome);
+});

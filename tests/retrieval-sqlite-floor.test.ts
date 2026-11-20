@@ -22,3 +22,22 @@ it('ranks FTS5 matches by bm25 on the built-in SQLite and excludes rows without 
     db.close();
   }
 });
+
+it.each([
+  ['retrying', 'retry'],
+  ['processes', 'process'],
+])('matches %s against a stored %s with the porter unicode61 tokenizer', (query, stored) => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec("CREATE VIRTUAL TABLE docs USING fts5(body, tokenize='porter unicode61')");
+    const insert = db.prepare('INSERT INTO docs (rowid, body) VALUES (?, ?)');
+    insert.run(1, stored);
+    insert.run(2, 'unrelated');
+
+    const rows = db.prepare('SELECT rowid AS id FROM docs WHERE docs MATCH ?').all('"' + query + '"') as { id: number }[];
+
+    expect(rows.map(row => row.id)).toEqual([1]);
+  } finally {
+    db.close();
+  }
+});

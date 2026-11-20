@@ -1,9 +1,9 @@
-import { createDecipheriv, createHmac } from 'node:crypto';
-import { lstatSync, readdirSync, realpathSync, unlinkSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { lstatSync, readdirSync, rmdirSync, realpathSync, unlinkSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import { join } from 'node:path';
 import { readOrCreateWorkspaceDigestKey, type WorkspaceDigestKeyringOperation } from '../context/workspace-digest-key.js';
-import { ensurePrivateDirectory, readFileBytesStrict } from '../durable-io.js';
+import { ensurePrivateDirectory } from '../durable-io.js';
 import { getAppHome } from '../paths.js';
 import { withRegistryWriteLock } from '../registry/lock.js';
 
@@ -22,16 +22,14 @@ const totalLimit = 8 * workspaceLimit;
 const expiry = 30 * 86_400_000;
 const format = 'retrieval-snapshot:v2';
 
-function unseal(key: Buffer, aad: Buffer, bytes: Buffer): { savedAt: number; records: IndexFileRecord[] } {
-  if (bytes.length < 28) throw new Error('invalid snapshot encoding');
-  const cipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-  cipher.setAAD(aad);
-  cipher.setAuthTag(bytes.subarray(12, 28));
-  return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString('utf8'));
-}
-
 function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException)?.code === 'ENOENT';
+}
+
+function removeEmpty(directory: string) {
+  try { rmdirSync(directory); } catch (error) {
+    if (!missing(error) && (error as NodeJS.ErrnoException).code !== 'ENOTEMPTY') throw error;
+  }
 }
 
 function remainingQuota(home: string, id: string, savedAt: number): number {
@@ -41,32 +39,48 @@ function remainingQuota(home: string, id: string, savedAt: number): number {
     try {
       const path = join(home, entry.name, 'snapshot');
       const stats = lstatSync(path);
-      if (stats.isFile() && savedAt - stats.mtimeMs >= expiry) unlinkSync(path);
+      if (stats.isFile() && savedAt - stats.mtimeMs >= expiry) { unlinkSync(path); removeEmpty(join(home,entry.name)); }
       else size += stats.size;
     } catch (error) {
       if (!missing(error)) throw error;
+      removeEmpty(join(home,entry.name));
     }
   }
   return totalLimit - size;
 }
 
-function saveInWorker(data: {
-  records: readonly IndexFileRecord[]; savedAt: number; limit: number; key: Buffer; aad: Buffer; snapshotPath: string;
-}): Promise<void> {
+function snapshotWorker<T>(data: Record<string,unknown>): Promise<T> {
   const script = import.meta.url.endsWith('.ts') ? './snapshot-worker.mjs' : './snapshot-worker.js';
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(script, import.meta.url), { workerData: data, execArgv: [] });
     worker.once('error', reject);
-    worker.once('message', () => reject(new IndexStoreQuotaError('retrieval snapshot quota exceeded')));
-    worker.once('exit', code => code === 0 ? resolve() : reject(new Error('Retrieval snapshot worker failed')));
+    const records: IndexFileRecord[] = [];
+    worker.on('message', result => {
+      if (Array.isArray(result)) {
+        for (const part of result) {
+          if ('path' in part) records.push(part);
+          else records[records.length - 1].chunks.push(...part.chunks);
+        }
+        worker.postMessage(null);
+      } else if (result === 'quota') {
+        reject(new IndexStoreQuotaError('retrieval snapshot quota exceeded'));
+      } else {
+        resolve(result?.status === 'loaded' ? { ...result, records } : result);
+      }
+    });
+    worker.once('exit', () => reject(new Error('Retrieval snapshot worker failed')));
   });
 }
 
 export async function openIndexStore(options: {
   root: string; keyringOperation?: WorkspaceDigestKeyringOperation; maxBytes?: number; now?: () => number;
 }): Promise<IndexStore | null> {
-  const cap = options.maxBytes ?? workspaceLimit;
-  if (!Number.isSafeInteger(cap) || cap < 0) throw new Error('invalid retrieval quota');
+  const cap = () => {
+    const bytes = options.maxBytes ?? workspaceLimit;
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error('invalid retrieval quota');
+    return bytes;
+  };
+  cap();
   const secret = await readOrCreateWorkspaceDigestKey(options).catch(() => null);
   if (!secret) return null;
   const derive = (label: string) => createHmac('sha256', secret).update(format + '\0' + label).digest();
@@ -86,25 +100,16 @@ export async function openIndexStore(options: {
   };
   return {
     snapshotPath,
-    load: () => locked((): IndexSnapshotLoad => {
-      try {
-        const payload = readFileBytesStrict(snapshotPath, { requirePrivateMode: true, maxBytes: cap });
-        const { savedAt, records } = unseal(key, aad, payload);
-        const age = now() - savedAt;
-        if (!Number.isSafeInteger(savedAt) || age < 0 || !Array.isArray(records)) throw new Error('invalid snapshot');
-        if (age < expiry) return { status: 'loaded', records };
-      } catch (error) {
-        if (missing(error)) return { status: 'missing' };
-        unlinkSync(snapshotPath);
-        return { status: 'discarded' };
-      }
-      unlinkSync(snapshotPath);
-      return { status: 'expired' };
+    load: () => locked(async () => {
+      const result = await snapshotWorker<IndexSnapshotLoad>({op:'load',key,aad,snapshotPath,limit:cap(),now:now(),expiry});
+      if (result.status === 'expired' || result.status === 'discarded') unlinkSync(snapshotPath);
+      if (result.status !== 'loaded') removeEmpty(directory);
+      return result;
     }),
     save: records => locked(() => {
       const savedAt = now();
-      const limit = Math.min(cap, remainingQuota(home, id, savedAt));
-      return saveInWorker({ records, savedAt, limit, key, aad, snapshotPath });
+      const limit = Math.min(cap(), remainingQuota(home, id, savedAt));
+      return snapshotWorker<void>({ records, savedAt, limit, key, aad, snapshotPath });
     }),
   };
 }

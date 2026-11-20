@@ -18,7 +18,7 @@ async function hasGitAncestor(root: string): Promise<boolean> {
 
 export async function openAdmission(root: string) {
   const directory = await realpath(root);
-  const git = workspaceGit(directory);
+  const git = workspaceGit(directory, 10_000);
   const repository = await hasGitAncestor(directory);
   async function ignored(path: string) {
     try { await git('check-ignore', '--no-index', '-q', '--', path); return true; }
