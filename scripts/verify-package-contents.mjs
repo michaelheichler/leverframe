@@ -27,6 +27,7 @@ try {
     'dist/claude-wrapper.js',
     'dist/cli.js',
     'dist/keyring-child.mjs',
+    'dist/snapshot-worker.js',
     'docs/background-agents.md',
     'docs/assets/leverframe-orange-slate-logo.png',
     'docs/model-picker.png',
@@ -39,7 +40,7 @@ try {
   const nativeChunks = actual.filter(path => /^dist\/claude-bundle-native-[A-Z0-9]+\.js$/.test(path));
   const retrievalChunks = actual.filter(path => /^dist\/retrieval-command-[A-Z0-9]+\.js$/.test(path));
   const fixed = actual.filter(path => !chunks.includes(path) && !nativeChunks.includes(path) && !retrievalChunks.includes(path));
-  if (chunks.length !== 1 || nativeChunks.length !== 1 || retrievalChunks.length !== 1
+  if (chunks.length !== 2 || nativeChunks.length !== 1 || retrievalChunks.length !== 1
     || JSON.stringify(fixed) !== JSON.stringify(expected)) {
     throw new Error(`Unexpected package contents:\n${actual.join('\n')}`);
   }

@@ -25,6 +25,12 @@ claude mcp remove --scope local leverframe-retrieval
 - A location goes stale after a change to its file. Search again or use the normal workspace tools when results are missing, stale, or capped.
 - The process holds up to 64 exact read results with a 5-minute reuse window. The server rechecks file bytes before reuse. Results leave memory on replacement, eviction, or shutdown.
 
+## Built-in index storage (Phase 1)
+
+The separate built-in index keeps its search tables in memory. Without a keyring it writes no snapshot. With a keyring it stores one private snapshot under the retrieval directory in the Leverframe app home. HMAC-SHA-256 with the workspace digest secret derives both the directory ID and the encryption key. The first input is the format label, a NUL byte and `root:` followed by the canonical workspace path. The second uses the same prefix and `key:` followed by the directory ID in hex.
+
+Format `retrieval-snapshot:v2` stores a 12-byte random IV, a 16-byte AES-256-GCM tag and raw ciphertext. The format label, a colon and the directory ID form the authenticated additional data. A copied or modified snapshot fails authentication. A snapshot expires after 30 days. Each save removes expired snapshots of other workspaces by modification time before applying the 32 MiB workspace and 256 MiB total limits.
+
 ## Run a paired pilot
 
 1. Choose at least 30 coding tasks with fixed revisions, success checks, and a retry budget. Hold the harness, provider, route, model, and reasoning effort fixed. Evaluate each route independently.

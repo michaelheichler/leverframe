@@ -19,7 +19,7 @@ function fixture(files: Record<string, string | Buffer>) {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, contents);
   };
-  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' });
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'maintenance.auto=false', ...args], { cwd: root, stdio: 'pipe' });
   git('init', '--quiet');
   for (const [path, contents] of Object.entries(files)) write(path, contents);
   git('add', '--all');

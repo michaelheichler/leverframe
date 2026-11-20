@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/cli.ts', 'src/claude-wrapper.ts'],
+  entry: { cli: 'src/cli.ts', 'claude-wrapper': 'src/claude-wrapper.ts', 'snapshot-worker': 'src/retrieval/snapshot-worker.mjs' },
   format: ['esm'],
   target: 'node22',
   clean: true,

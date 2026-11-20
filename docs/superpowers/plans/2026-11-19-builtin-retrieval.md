@@ -155,6 +155,17 @@ The picker provides a transport precedent, not the injection site. `$R/src/patch
 - `/Users/michael/Development/projects/leverframe/src/retrieval/workspace-index.ts` (new)
 - `/Users/michael/Development/projects/leverframe/src/retrieval/control-route.ts` (new)
 
+#### Phase 1 follow-ups for Phase 2
+
+QA round 2 on 2026-11-20 rated these items Low. Phase 2 picks them up.
+
+1. The new 10 second git timeout in `workspaceGit` also applies to the existing exact retriever. Limit it to the index, or document it for both.
+2. `index-store.ts` still decrypts and parses a snapshot on the main thread, about 26 ms at 8 MiB and 93 ms at 30 MiB per scan. Move the load into the snapshot worker.
+3. Handles on one root share a single `querying` flag, so overlapping searches from two sessions get a cold answer.
+4. The first handle's options apply to every later handle on the same root.
+5. The store deletes an expired `snapshot` file but leaves its empty keyed directory behind.
+6. `scripts/verify-package-contents.mjs` expects exactly two chunks, which breaks once `cli` imports the index.
+
 #### Decisions (2026-11-20)
 
 The user accepted the lead's recommendations on all three open questions.

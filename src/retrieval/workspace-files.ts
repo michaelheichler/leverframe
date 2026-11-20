@@ -16,13 +16,13 @@ export interface WorkspaceFiles {
   read(path: string): Promise<Buffer | null>;
 }
 
-function pathParts(path: string): string[] | null {
+export function pathParts(path: string): string[] | null {
   const parts = path.split('/');
   if (/[\\:\p{Cc}]/u.test(path) || parts.some(part => !part || part.startsWith('.'))) return null;
   return PRIVATE_FILE.test(parts.at(-1)!) ? null : parts;
 }
 
-async function readFileBytes(root: string, path: string): Promise<Buffer | null> {
+export async function readFileBytes(root: string, path: string): Promise<Buffer | null> {
   const parts = pathParts(path);
   if (!parts) return null;
 
@@ -59,15 +59,22 @@ async function readFileBytes(root: string, path: string): Promise<Buffer | null>
   }
 }
 
-export async function openWorkspace(root: string): Promise<WorkspaceFiles> {
-  const directory = await realpath(root);
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')));
+export function workspaceGit(directory: string) {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('GIT_')),
+  );
   env.GIT_OPTIONAL_LOCKS = '0';
-  const git = async (...args: string[]) => (await run('git', ['-c', 'core.fsmonitor=false', ...args], {
+  return async (...args: string[]) => (await run('git', ['-c', 'core.fsmonitor=false', ...args], {
     cwd: directory,
     env,
     maxBuffer: 16 * 1024 * 1024,
+    timeout: 10_000,
   })).stdout;
+}
+
+export async function openWorkspace(root: string): Promise<WorkspaceFiles> {
+  const directory = await realpath(root);
+  const git = workspaceGit(directory);
   const topLevel = (await git('rev-parse', '--show-toplevel')).replace(/\r?\n$/, '');
   if (await realpath(topLevel) !== directory) throw new Error('Choose the Git worktree root.');
 

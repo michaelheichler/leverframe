@@ -54,7 +54,7 @@ pnpm install
 pnpm build
 ```
 
-`pnpm build` runs tsup and then copies `src/keyring-child.mjs` into `dist/`. Git ignores this generated directory. Commit sources, never built bundles. Run the build before tests or CLI use in a fresh checkout. `pnpm pack` and `pnpm publish` build through `prepack`. `pnpm check:package` verifies an existing build without running lifecycle scripts.
+`pnpm build` runs tsup and then copies `src/keyring-child.mjs` into `dist/`. tsup emits the `cli` and `claude-wrapper` entries plus `dist/snapshot-worker.js` from `src/retrieval/snapshot-worker.mjs`. Git ignores this generated directory. Commit sources, never built bundles. Run the build before tests or CLI use in a fresh checkout. `pnpm pack` and `pnpm publish` build through `prepack`. `pnpm check:package` verifies an existing build without running lifecycle scripts.
 
 ### Check before a commit
 
@@ -76,6 +76,7 @@ corepack pnpm exec vitest run tests/proxy.test.ts
 
 - `src/cli.ts` backs the `leverframe` bin, `src/claude-wrapper.ts` backs `leverframe-claude`, and `scripts/cache-session-report.mjs` backs `leverframe-cache-report`.
 - `src/` holds the subsystems `context/`, `oauth/`, `copilot/`, `retrieval/`, `server/`, `registry/`, `data/`, and `http-proxy/`.
+- `src/retrieval/` holds the model-facing tool (`workspace-retriever.ts`), the built-in index (`workspace-index.ts`, `index-fts.ts`, `index-store.ts`, `index-admission.ts`) and `snapshot-worker.mjs` for snapshot writes.
 - Tests live in `tests/`, with fixtures in `tests/fixtures/`.
 - `docs/TESTING.md` maps modules to pinned behaviors and test files. Read it before you change compaction or stream code.
 - `docs/PROVIDER-CONTRACTS.md` and `docs/TRANSPORT-CONTRACTS.md` define the provider and transport contracts.

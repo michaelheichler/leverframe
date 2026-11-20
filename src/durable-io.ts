@@ -63,6 +63,10 @@ export function assertSafeExistingFile(path: string, description = 'file'): void
 }
 
 export function readFileStrict(path: string, options: StrictReadOptions = {}): string {
+  return readFileBytesStrict(path, options).toString('utf8');
+}
+
+export function readFileBytesStrict(path: string, options: StrictReadOptions = {}): Buffer {
   const description = options.description ?? 'State file';
   const before = lstatSync(path);
   if (before.isSymbolicLink() || !before.isFile()) {
@@ -85,7 +89,7 @@ export function readFileStrict(path: string, options: StrictReadOptions = {}): s
     if (options.requirePrivateMode && process.platform !== 'win32' && (opened.mode & 0o077) !== 0) {
       throw new Error(`${description} permissions are too broad: ${path}`);
     }
-    return readFileSync(fd, 'utf8');
+    return readFileSync(fd);
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
