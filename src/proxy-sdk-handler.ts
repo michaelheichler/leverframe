@@ -52,7 +52,7 @@ import type { ProxyMessageContext } from './proxy-message-context.js';
 import { loadRegistry } from './registry/io.js';
 import { accountModelsCache } from './registry/account-cache.js';
 import { normalizeGoogleModelId } from './registry/google-model-id.js';
-import type { CachedModel, RegistryAccount } from './registry/types.js';
+import type { CachedModel, RegistryAccount, RegistryProvider } from './registry/types.js';
 import { routingSdkUsage } from './routing-inference-log.js';
 import type { AnthropicUsageTrace } from './sdk-adapter.js';
 
@@ -132,9 +132,9 @@ function cachedModelServesRoute(model: CachedModel, realModelId: string, provide
   return [model.id, model.upstreamModelId].some(id => normalizeGoogleModelId(id, npm).id === realModelId);
 }
 
-function currentAccountEffort(route: ProxyRoute, account?: RegistryAccount): ProxyRoute {
+function currentAccountEffort(route: ProxyRoute, account?: RegistryAccount, provider?: RegistryProvider): ProxyRoute {
   if (!route.providerId) return route;
-  const provider = loadRegistry().providers.find(candidate => candidate.id === route.providerId && candidate.enabled);
+  provider ??= loadRegistry().providers.find(candidate => candidate.id === route.providerId && candidate.enabled);
   if (!provider) return route;
   account ??= provider.accounts?.find(candidate => candidate.enabled
     && (route.accountId ? candidate.id === route.accountId : candidate.authRef === provider.authRef));
@@ -150,23 +150,8 @@ function currentAccountEffort(route: ProxyRoute, account?: RegistryAccount): Pro
   };
 }
 
-function prepareProxySdk(state: ProxyMessageContext, openAiOAuth: boolean) {
-  const { req, route, anthropicBody, clientModelId } = state;
-  const claudeSessionIdHeader = Array.isArray(req.headers['x-claude-code-session-id'])
-    ? req.headers['x-claude-code-session-id'][0] : req.headers['x-claude-code-session-id'];
-  const claudeSessionId = extractClaudeSessionId(anthropicBody, claudeSessionIdHeader);
-  const sdkRequestBody: AnthropicRequest = { ...anthropicBody, model: clientModelId, messages: anthropicBody.messages ?? [] };
+function proxyReasoningMetadata(route: ProxyRoute) {
   return {
-    claudeSessionId,
-    params: (account?: RegistryAccount) =>
-      translateProxySdk(state, sdkRequestBody, openAiOAuth, claudeSessionId, currentAccountEffort(route, account)),
-  };
-}
-
-function translateProxySdk(state: ProxyMessageContext, sdkRequestBody: AnthropicRequest, openAiOAuth: boolean,
-  claudeSessionId: string | undefined, route: ProxyRoute): SdkCallParams {
-  const { anthropicBody, clientWantsStream, context: { plog } } = state;
-  const reasoningMetadata = {
     providerId: route.providerId,
     templateId: route.templateId,
     apiBaseUrl: route.baseURL,
@@ -183,10 +168,35 @@ function translateProxySdk(state: ProxyMessageContext, sdkRequestBody: Anthropic
     interleavedReasoningField: route.interleavedReasoningField,
     upstreamModelId: route.realModelId,
   };
+}
+
+function effortRejection(route: ProxyRoute, effort: string | undefined, metadata = proxyReasoningMetadata(route)) {
+  return effort && !effortProviderOptions(route.npm!, effort, route.realModelId, metadata)
+    ? new UnsupportedProxyEffort() : undefined;
+}
+
+function prepareProxySdk(state: ProxyMessageContext, openAiOAuth: boolean) {
+  const { req, route, anthropicBody, clientModelId } = state;
+  const claudeSessionIdHeader = Array.isArray(req.headers['x-claude-code-session-id'])
+    ? req.headers['x-claude-code-session-id'][0] : req.headers['x-claude-code-session-id'];
+  const claudeSessionId = extractClaudeSessionId(anthropicBody, claudeSessionIdHeader);
+  const sdkRequestBody: AnthropicRequest = { ...anthropicBody, model: clientModelId, messages: anthropicBody.messages ?? [] };
   const effort = anthropicEffortFromRequest(sdkRequestBody);
-  if (effort && !effortProviderOptions(route.npm!, effort, route.realModelId, reasoningMetadata)) {
-    throw new UnsupportedProxyEffort();
-  }
+  return {
+    claudeSessionId,
+    accountRejection: effort ? (account: RegistryAccount, provider: RegistryProvider) =>
+      effortRejection(currentAccountEffort(route, account, provider), effort) : undefined,
+    params: (account?: RegistryAccount) =>
+      translateProxySdk(state, sdkRequestBody, openAiOAuth, claudeSessionId, currentAccountEffort(route, account)),
+  };
+}
+
+function translateProxySdk(state: ProxyMessageContext, sdkRequestBody: AnthropicRequest, openAiOAuth: boolean,
+  claudeSessionId: string | undefined, route: ProxyRoute): SdkCallParams {
+  const { anthropicBody, clientWantsStream, context: { plog } } = state;
+  const reasoningMetadata = proxyReasoningMetadata(route);
+  const rejection = effortRejection(route, anthropicEffortFromRequest(sdkRequestBody), reasoningMetadata);
+  if (rejection) throw rejection;
   const params=sdkTranslateRequest(sdkRequestBody, route.npm!, {
     defaultEffort: state.routingBound ? undefined : route.defaultReasoningEffort,
     openAiOAuth,
@@ -218,6 +228,7 @@ async function executeProxySdk(state: ProxyMessageContext, prepared: PreparedPro
       selectorAttemptFetch: state.selectorAttemptFetch,
       deferRoutingFailure: state.routingAttempt,
       eligibleAccount: state.eligibleAccount,
+      accountRejection: prepared.accountRejection,
       clientModelId, stream: clientWantsStream, signal: clientAbort.signal, lifecycle: requestExecution, tracking,
       contextWindow: reportedContextWindow(route.contextWindow, route.contextWindowUnconfirmed),
       initialInputTokens: estimateAnthropicInputTokens(anthropicBody),

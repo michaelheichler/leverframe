@@ -68,3 +68,18 @@ it('keeps the native patch byte-identical when reapplying a production-sized mod
   expect(reapplied.result.status).toBe('SKIP');
   expect(reapplied.content).toBe(first.content);
 });
+
+const MISSING_ANCHOR_CASES = [
+  { outcome: 'fails', providerModelIds: ['gx'], status: 'FAIL' },
+  { outcome: 'skips', providerModelIds: [], status: 'SKIP' },
+];
+
+// Principle: It applies only to code that changes no global or internal state, so the return value is the only thing to check.
+it.each(MISSING_ANCHOR_CASES)('$outcome on missing anchors when $providerModelIds.length configured models need provider effort', ({ providerModelIds, status }) => {
+  const source = 'var x=1;';
+
+  const { content, result } = applyExplicitProviderEffort(source, providerModelIds);
+
+  expect({ content, name: result.name, status: result.status })
+    .toEqual({ content: source, name: 'PATCH 13: explicit provider effort', status });
+});

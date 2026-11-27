@@ -16,6 +16,12 @@ export function projectNativeEffort(effort: PatchScriptEffort | undefined): Patc
   return { levels, defaultLevel: effort.defaultLevel };
 }
 
+export function needsExplicitProviderEffort(effort: PatchScriptEffort | undefined): boolean {
+  if (!effort?.levels?.length) return false;
+  const native = projectNativeEffort(effort);
+  return !native || native.levels.length !== new Set(effort.levels).size;
+}
+
 export function shortDisplayName(display: string | undefined): string | undefined {
   const trimmed = display?.trim();
   if (!trimmed?.endsWith(')')) return trimmed;
@@ -57,7 +63,7 @@ export function applyConfiguredModelPicker(source: string, options: {
     const badge = accountTag ? { badge: accountTag, badgeColor: '#ff9f43' }
       : canonicalId.startsWith(ANTHROPIC_API_IDENTITY_PREFIX) ? { badge: 'API' } : {};
     const description = options.displays[identity] || 'Custom model (' + canonicalId + ')';
-    const providerEffort = entry?.effort && !projectNativeEffort(entry.effort)
+    const providerEffort = entry?.effort && needsExplicitProviderEffort(entry.effort)
       ? ' · Provider effort: ' + entry.effort.levels.join(', ') : '';
     return {
       ...badge,

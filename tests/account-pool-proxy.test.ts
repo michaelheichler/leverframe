@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { _credentialStoreInternals } from '../src/credential-store.js';
+import { recordObservation, type PoolKey } from '../src/account-pool.js';
+import { dispatchWithPool } from '../src/account-pool-dispatch.js';
 import { startProxyCatalog, type ProxyRoute } from '../src/proxy.js';
 import { savePreferences } from '../src/config.js';
 import { saveRegistry } from '../src/registry/io.js';
@@ -12,6 +14,7 @@ import { startHttpProxy } from '../src/http-proxy/server.js';
 import {
   bounded,
   connectMitm,
+  listen,
   messageResponse,
   quotaResponse,
   sendMitmMessages,
@@ -95,6 +98,89 @@ function postMessages(
     request.on('error', reject);
     request.end(payload);
   });
+}
+
+const grokProviderId = 'grok-fixture';
+const grokModelId = 'grok-effort-fixture';
+const grokPool: PoolKey = { providerId: grokProviderId, modelId: grokModelId, billingType: 'api' };
+
+interface CompatibleCall { authorization: string | undefined; effort: unknown }
+
+async function startCompatibleUpstream(): Promise<{ baseURL: string; calls: CompatibleCall[]; close: () => Promise<void> }> {
+  const calls: CompatibleCall[] = [];
+  const server = http.createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { reasoning_effort?: unknown };
+    calls.push({ authorization: request.headers.authorization, effort: body.reasoning_effort });
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({
+      id: 'chatcmpl-fixture', object: 'chat.completion', created: 1, model: grokModelId,
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'fixture reply' } }],
+      usage: { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 },
+    }));
+  });
+  const port = await listen(server);
+  return {
+    baseURL: `http://127.0.0.1:${port}/v1`, calls,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    },
+  };
+}
+
+function effortAccount(id: string, authRef: string, levels: string[]) {
+  return {
+    id, authRef, enabled: true,
+    modelsCache: {
+      fetchedAt: '2026-11-25T15:00:00.000Z',
+      models: [{ id: grokModelId, upstreamModelId: grokModelId, name: 'Grok effort fixture', modelFormat: 'openai' as const,
+        reasoning: true, supportedParameters: ['reasoning_effort'], supportedReasoningEfforts: levels }],
+    },
+  };
+}
+
+function saveEffortAccounts(baseURL: string, alphaLevels: string[], betaLevels: string[]): void {
+  savePreferences({ accountPoolBalancing: false });
+  saveRegistry({
+    schemaVersion: 1,
+    providers: [{
+      id: grokProviderId, templateId: grokProviderId, name: 'Grok fixture', enabled: true,
+      authType: 'api', authRef: 'env:ACCOUNT_ALPHA_FIXTURE', pinnedAccountId: 'alpha', addedAt: '2026-11-25',
+      api: { npm: '@ai-sdk/openai-compatible', url: baseURL },
+      accounts: [
+        effortAccount('alpha', 'env:ACCOUNT_ALPHA_FIXTURE', alphaLevels),
+        effortAccount('beta', 'env:ACCOUNT_BETA_FIXTURE', betaLevels),
+      ],
+    }],
+  });
+}
+
+function grokRoute(baseURL: string): ProxyRoute {
+  return {
+    aliasId: `leverframe:${grokProviderId}:${grokModelId}`, realModelId: grokModelId, displayName: 'Grok effort fixture',
+    upstreamUrl: '', apiKey: 'route-snapshot-credential', modelFormat: 'openai', npm: '@ai-sdk/openai-compatible',
+    baseURL, providerId: grokProviderId, authType: 'api', reasoning: true,
+  };
+}
+
+async function postHighEffort(baseURL: string): Promise<number> {
+  const route = grokRoute(baseURL);
+  const proxy = await startProxyCatalog([route], route.aliasId);
+  try {
+    const response = await fetch(`http://127.0.0.1:${proxy.port}/v1/messages`, {
+      method: 'POST', headers: { authorization: `Bearer ${proxy.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: route.aliasId, max_tokens: 20, output_config: { effort: 'high' },
+        messages: [{ role: 'user', content: 'fixture request' }],
+      }),
+    });
+    await response.text();
+    return response.status;
+  } finally {
+    await proxy.close();
+  }
 }
 
 beforeEach(() => {
@@ -438,3 +524,57 @@ it('does not fail over after an ambiguous native timeout before response headers
     await upstream.close();
   }
 }, 15_000);
+
+// Principle: They also run through more code, both the team's own and library code, so they protect better than unit tests.
+it('selects an effort-capable account ahead of an incompatible pin', async () => {
+  const upstream = await startCompatibleUpstream();
+  saveEffortAccounts(upstream.baseURL, ['low'], ['high']);
+
+  try {
+    const status = await postHighEffort(upstream.baseURL);
+
+    expect(status).toBe(200);
+    expect(upstream.calls).toEqual([{ authorization: 'Bearer beta-local-credential', effort: 'high' }]);
+  } finally {
+    await upstream.close();
+  }
+});
+
+// Principle: They also run through more code, both the team's own and library code, so they protect better than unit tests.
+it('reports pool capacity when the only effort-capable account is rate-limited', async () => {
+  const upstream = await startCompatibleUpstream();
+  saveEffortAccounts(upstream.baseURL, ['low'], ['high']);
+  await dispatchWithPool({ pool: grokPool, dispatch: async binding => ({ kind: 'success', value: binding.account.id }) });
+  const now = Date.now();
+  await recordObservation({
+    pool: grokPool, now,
+    observation: {
+      accountId: 'beta', scope: { kind: 'pool' }, source: 'openai-compatible:rejection',
+      observedAt: now, resetAt: now + 60 * 60_000, status: 'rate_limited',
+    },
+  });
+
+  try {
+    const status = await postHighEffort(upstream.baseURL);
+
+    expect(status).toBe(429);
+    expect(upstream.calls).toEqual([]);
+  } finally {
+    await upstream.close();
+  }
+});
+
+// Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
+it('rejects an effort that no enabled pool account supports before dispatch', async () => {
+  const upstream = await startCompatibleUpstream();
+  saveEffortAccounts(upstream.baseURL, ['low'], ['low']);
+
+  try {
+    const status = await postHighEffort(upstream.baseURL);
+
+    expect(status).toBe(400);
+    expect(upstream.calls).toEqual([]);
+  } finally {
+    await upstream.close();
+  }
+});

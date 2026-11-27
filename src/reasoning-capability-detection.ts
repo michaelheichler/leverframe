@@ -42,6 +42,7 @@ export interface ReasoningCapabilities {
 }
 
 const ANTHROPIC_WIRE_EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
+const GOOGLE_THINKING_LEVELS = new Set(['minimal', 'low', 'medium', 'high']);
 
 const EMPTY_REASONING: ReasoningCapabilities = {
   levels: [],
@@ -174,6 +175,13 @@ function openAiCompatibleReasoningWireFormat(
   return undefined;
 }
 
+function googleReasoningCapabilities(metadata?: ReasoningMetadata): ReasoningCapabilities {
+  const reported = metadataReasoningCapabilities(metadata, { kind: 'google-thinking-config' });
+  const levels = reported.levels.filter(level => GOOGLE_THINKING_LEVELS.has(level));
+  const mode = reported.mode === 'controllable' && levels.length === 0 ? 'internal-only' : reported.mode;
+  return { ...reported, levels, mode, defaultLevel: defaultReportedReasoningLevel(levels, metadata?.defaultReasoningEffort) };
+}
+
 function anthropicReasoningCapabilities(modelId: string, metadata?: ReasoningMetadata): ReasoningCapabilities {
   if (metadata?.reasoning === false) return EMPTY_REASONING;
   const wireFormat = { kind: 'anthropic-thinking' } as const;
@@ -208,7 +216,7 @@ export function getReasoningCapabilities(
   }
 
   if (npm === '@ai-sdk/google') {
-    return metadataReasoningCapabilities(metadata, { kind: 'google-thinking-config' });
+    return googleReasoningCapabilities(metadata);
   }
 
   if (npm === '@ai-sdk/mistral') {
@@ -283,7 +291,7 @@ export function effortProviderOptions(
   }
 
   if (npm === '@ai-sdk/google') {
-    return reportedEffort(metadata, effort)
+    return googleReasoningCapabilities(metadata).levels.includes(effort)
       ? { google: { thinkingConfig: { thinkingLevel: effort, includeThoughts: true } } }
       : undefined;
   }

@@ -190,3 +190,75 @@ it('does not let an older successful discovery overwrite a newer catalog', async
   expect(saved.accounts?.[0]?.modelsCache?.models[0]?.id).toBe('newer-model');
   expect(saved.modelsCache?.models[0]?.id).toBe('newer-model');
 });
+
+function pendingDiscovery(): {
+  discover: () => Promise<{ models: CachedModel[] }>;
+  started: Promise<void>;
+  resolve: (id: string) => void;
+} {
+  let announceStart!: () => void;
+  let complete!: (value: { models: CachedModel[] }) => void;
+  const started = new Promise<void>(resolve => { announceStart = resolve; });
+  const catalog = new Promise<{ models: CachedModel[] }>(resolve => { complete = resolve; });
+  return {
+    discover: () => { announceStart(); return catalog; },
+    started,
+    resolve: id => complete({ models: [cachedModel(id)] }),
+  };
+}
+
+// Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
+it('a scheduled refresh does not take over a manual refresh that is in flight', async () => {
+  const entry = provider([account('primary', 'keyring:provider:kimi:primary')]);
+  register(entry);
+  const manual = pendingDiscovery();
+  const scheduled = pendingDiscovery();
+  const manualRefresh = refreshAccountCatalogs(entry, manual.discover);
+  await manual.started;
+  const scheduledRefresh = refreshAccountCatalogs(entry, scheduled.discover, true);
+  await scheduled.started;
+  scheduled.resolve('scheduled-model');
+  await scheduledRefresh;
+  manual.resolve('manual-model');
+
+  const result = await manualRefresh;
+
+  const saved = loadRegistry().providers[0]!;
+  expect(result.accountResults).toEqual([{ accountId: 'primary', ok: true }]);
+  expect(saved.accounts?.[0]?.modelsCache?.models[0]?.id).toBe('manual-model');
+  expect(saved.modelsCache?.models[0]?.id).toBe('manual-model');
+});
+
+// Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
+it('a scheduled refresh does not publish over a manual refresh that started after it', async () => {
+  const entry = provider([account('primary', 'keyring:provider:kimi:primary')]);
+  register(entry);
+  const scheduled = pendingDiscovery();
+  const manual = pendingDiscovery();
+  const scheduledRefresh = refreshAccountCatalogs(entry, scheduled.discover, true);
+  await scheduled.started;
+  const manualRefresh = refreshAccountCatalogs(entry, manual.discover);
+  await manual.started;
+  manual.resolve('manual-model');
+  await manualRefresh;
+  scheduled.resolve('scheduled-model');
+
+  const result = await scheduledRefresh;
+
+  const saved = loadRegistry().providers[0]!;
+  expect(result.accountResults).toEqual([{ accountId: 'primary', ok: false, reason: expect.any(String) }]);
+  expect(saved.accounts?.[0]?.modelsCache?.models[0]?.id).toBe('manual-model');
+  expect(saved.accounts?.[0]?.modelDiscoveryError).toBeUndefined();
+});
+
+// Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
+it('a scheduled refresh writes no discovery generation', async () => {
+  const entry = provider([account('primary', 'keyring:provider:kimi:primary')]);
+  register(entry);
+
+  await refreshAccountCatalogs(entry, () => Promise.resolve({ models: [cachedModel('m')] }), true);
+
+  const saved = loadRegistry().providers[0]!.accounts![0]!;
+  expect(saved.modelDiscoveryGeneration).toBeUndefined();
+  expect(saved.modelsCache?.models[0]?.id).toBe('m');
+});

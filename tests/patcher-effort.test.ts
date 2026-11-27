@@ -13,6 +13,23 @@ const CLAUDE_FIXTURE = [
   'function ait(e){return ww(lo(e))?.default_effort??"high"}',
 ].join('\n');
 
+const EXPLICIT_EFFORT_ANCHORS = [
+  'function sy(e,n,{turnEffort:r,hookEffortValue:a,carriedEffort:f=F(dZ(e))}={}){if(!ev(e))return;let d=dZ(e),c=pe(d)!==null;if(a!==void 0){let _=typeof a==="number"&&c?v$(a):a;return Cwn(_,d)}if(UT(d))return Cwn("medium",d);let g=_1e()?.effort??rE();if(g===null&&!c)return;let S=xwn(e,f),h=g??(g===null?S:void 0)??r??n??S;if(typeof h==="number"&&c)h=v$(h);return Cwn(h,d)}',
+  'function Yxt(e,n,r,g,h){if(!ev(h)){delete n.effort;return}if(e!==void 0&&e===_1e()?.effort)delete n.effort;if("effort"in n)return;if(e===void 0)g.push(M7);else if(typeof e==="string")n.effort=e,g.push(M7)}',
+  'function eDs(e,n,r){if(!e||"task_budget"in n||!Sb())return;if(n.task_budget={type:"tokens",total:e.total,...e.remaining!==void 0&&{remaining:e.remaining}},!r.includes(Cvn))r.push(Cvn)}',
+  'function tDs(e,n,r,g){if(!e||"format"in n||!g1o(g)||TGe(dZ(g)))return!1;if(n.format=e,!r.includes(E4))r.push(E4);return!0}',
+];
+
+function withExplicitEffortAnchors(): string {
+  return [CLAUDE_FIXTURE, ...EXPLICIT_EFFORT_ANCHORS].join('\n');
+}
+
+function embeddedProviderEffortIds(source: string): string[] {
+  const encoded = /LEVERFRAME_CONTEXT_SELECTION_BASE_URL&&(\[.*?\])\.includes\(/.exec(source)?.[1];
+  expect(encoded).toBeDefined();
+  return JSON.parse(encoded ?? '[]') as string[];
+}
+
 function runPatchScript(
   config: Parameters<typeof applyLeverframePatches>[1],
   source = CLAUDE_FIXTURE,
@@ -62,25 +79,25 @@ const CAPABILITY_GATES: Array<{ name: string; functionName: CapabilityFunctionNa
   { name: 'max effort', functionName: 'eqe' },
 ];
 
+const capabilityConfig = {
+  'leverframe:openai:gpt-5.5': {
+    alias: 'standard',
+    effort: { levels: ['low', 'medium', 'high'], defaultLevel: 'high' },
+  },
+  'leverframe:openai-oauth:gpt-5.6-sol': {
+    alias: 'extended',
+    effort: { levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'medium' },
+  },
+  'leverframe:openai:no-effort': {
+    alias: 'disabled',
+  },
+};
+
+function runCapabilityPatch(): string {
+  return runPatchScript(capabilityConfig);
+}
+
 describe('PATCH 8/9 effort capability gates', () => {
-  const capabilityConfig = {
-    'leverframe:openai:gpt-5.5': {
-      alias: 'standard',
-      effort: { levels: ['low', 'medium', 'high'], defaultLevel: 'high' },
-    },
-    'leverframe:openai-oauth:gpt-5.6-sol': {
-      alias: 'extended',
-      effort: { levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'medium' },
-    },
-    'leverframe:openai:no-effort': {
-      alias: 'disabled',
-    },
-  };
-
-  function runCapabilityPatch(): string {
-    return runPatchScript(capabilityConfig);
-  }
-
   it.each(CAPABILITY_GATES)('grants configured $name to the extended (GPT-5.6) identity, bare and [1m]', ({ functionName }) => {
     const out = runCapabilityPatch();
     expect(executeCapability(out, functionName, 'extended', false)).toBe(true);
@@ -123,7 +140,9 @@ describe('PATCH 8/9 effort capability gates', () => {
       expect(executeDefaultEffort(out, modelId, 'medium')).toBe('medium');
     },
   );
+});
 
+describe('PATCH 9 default effort for configured identities', () => {
   it.each(['extended', 'extended[1m]', 'leverframe:openai-oauth:gpt-5.6-sol', 'leverframe:openai-oauth:gpt-5.6-sol[1m]'])(
     'uses the provider-reported medium default for configured key %s',
     modelId => {
@@ -134,26 +153,59 @@ describe('PATCH 8/9 effort capability gates', () => {
   it('falls through to the native default for an unconfigured identity', () => {
     expect(executeDefaultEffort(runCapabilityPatch(), 'unconfigured-model', 'medium')).toBe('medium');
   });
+});
 
+describe('PATCH 8/9 ladder validation and PATCH 13 routing', () => {
   it('rejects a custom alias that shadows a reserved built-in identity', () => {
     expect(() => applyLeverframePatches(CLAUDE_FIXTURE, {
       'leverframe:openai:model': { alias: 'opus' },
     })).toThrow(/reserved alias/);
   });
 
-  it.each([
+  const unrepresentableLadders = [
     { levels: ['low', 'high'], defaultLevel: 'high' },
     { levels: ['low', 'medium', 'high'], defaultLevel: 'max' },
     { levels: ['low', 'high', 'max'] },
-  ])('withholds controls for an unrepresentable ladder without rejecting the model', effort => {
+  ];
+
+  // Principle: Use the framework's parameterization, or `subTest` in unittest, so each case reports on its own.
+  it.each(unrepresentableLadders)('withholds controls for an unrepresentable ladder without rejecting the model', effort => {
     const out = runPatchScript({
       ...capabilityConfig,
       'leverframe:provider:reasoning-model': { alias: 'scout', effort },
-    });
+    }, withExplicitEffortAnchors());
     expect(executeCapability(out, 'OI', 'scout', true)).toBe(false);
     expect(executeCapability(out, 'eqe', 'scout', true)).toBe(false);
   });
 
+  // Principle: The test compares output that carries more detail than the behavior needs, so any change to that detail breaks it.
+  it('aborts publication when a provider-effort model meets a Claude build without PATCH 13 anchors', () => {
+    let caught: unknown;
+    try {
+      applyLeverframePatches(CLAUDE_FIXTURE, {
+        'leverframe:provider:m': { alias: 'scout', effort: { levels: ['minimal', 'low'], defaultLevel: 'low' } },
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(PatchApplyError);
+    expect((caught as PatchApplyError).results).toContainEqual(
+      expect.objectContaining({ name: 'PATCH 13: explicit provider effort', status: 'FAIL' }),
+    );
+  });
+
+  // Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
+  it('routes a mixed native and provider-only ladder through explicit provider effort', () => {
+    const out = runPatchScript({
+      ...capabilityConfig,
+      'leverframe:openai:gpt': { alias: 'gx', effort: { levels: ['minimal', 'low', 'medium', 'high'], defaultLevel: 'low' } },
+    }, withExplicitEffortAnchors());
+    expect(embeddedProviderEffortIds(out)).toEqual(expect.arrayContaining(['gx', 'leverframe:openai:gpt']));
+    expect(executeCapability(out, 'OI', 'gx', true)).toBe(false);
+  });
+});
+
+describe('PATCH 8/9 publication guards', () => {
   it('skips PATCH 8/9 entirely when no configured model declares an effort ladder', () => {
     const fresh = applyLeverframePatches(CLAUDE_FIXTURE, {
       'leverframe:openai:model': { alias: 'plain' },
@@ -180,7 +232,9 @@ describe('PATCH 8/9 effort capability gates', () => {
       extra: 'anchor not found',
     });
   });
+});
 
+describe('PATCH 8/9 refresh on re-run', () => {
   it('is idempotent when re-running the same effort-bearing patch', () => {
     const once = runCapabilityPatch();
     const rerun = applyLeverframePatches(once, capabilityConfig);

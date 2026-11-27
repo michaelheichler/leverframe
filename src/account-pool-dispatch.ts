@@ -2,7 +2,7 @@ import { loadPreferences } from './config.js';
 import { resolveProviderAccountAuth } from './env.js';
 import { loadRegistry } from './registry/io.js';
 import { confirmRecovery, recordObservation, releaseReservation, reserveAccount } from './account-pool.js';
-import type { CapacityObservation, PoolKey } from './account-pool.js';
+import type { CapacityObservation, PoolKey, ReserveResult } from './account-pool.js';
 import type { RegistryAccount, RegistryProvider } from './registry/types.js';
 import { createHash } from 'node:crypto';
 import { recordPoolActivity } from './account-pool-activity.js';
@@ -121,103 +121,194 @@ export function poolExhaustionMessage(result: Extract<PoolDispatchResult<unknown
   return `${title} Attempted: ${result.attempted.join(', ') || 'none'}.${resets.length ? ` Provider-reported resets: ${resets.join(', ')}.` : ''}${failedAuth.length ? ` Authentication failed for: ${failedAuth.join(', ')}. Repair or replace the affected credentials.` : ''}${billing.length ? ` Billing or payment action required for: ${billing.join(', ')}.` : ''}${retryMessage}`;
 }
 
-export async function dispatchWithPool<T>(options: {
+type AccountRejection = (account: RegistryAccount, provider: RegistryProvider) => Error | undefined;
+
+function rejectedAccounts(provider: RegistryProvider, unavailable: string[], rejection: AccountRejection): string[] {
+  const candidates = provider.accounts?.filter(account => account.enabled && !unavailable.includes(account.id)) ?? [];
+  const rejected: string[] = [];
+  let reason: Error | undefined;
+  for (const account of candidates) {
+    const error = rejection(account, provider);
+    if (error) {
+      rejected.push(account.id);
+      reason = error;
+    }
+  }
+  if (reason && rejected.length === candidates.length) throw reason;
+  return rejected;
+}
+
+interface PoolDispatchOptions<T> {
   pool: PoolKey;
   sessionId?: string;
   accountId?: string;
   eligibleAccount?: (account: RegistryAccount, provider: RegistryProvider) => boolean;
+  accountRejection?: AccountRejection;
   maxDispatches?: number;
   skipMissingCredentials?: boolean;
   dispatch: (binding: PoolBinding) => Promise<PoolAttempt<T>>;
-}): Promise<PoolDispatchResult<T>> {
-  const attempted: string[] = [];
-  const excluded: string[] = [];
-  const failures: Array<{ accountId: string; status: string; resetAt?: number; reason?: 'billing' }> = [];
-  let lastFailure: T | undefined;
-  let dispatches = 0;
-  const missingCredentialAccounts: string[] = [];
+}
+
+interface PoolDispatchState<T> {
+  attempted: string[];
+  excluded: string[];
+  failures: Array<{ accountId: string; status: string; resetAt?: number; reason?: 'billing' }>;
+  lastFailure: T | undefined;
+  dispatches: number;
+  missingCredentialAccounts: string[];
+}
+
+type PoolStep<T> = { kind: 'retry' } | { kind: 'done'; result: PoolDispatchResult<T> };
+
+interface ReservedAttempt {
+  accounts: RegistryAccount[];
+  latest: RegistryProvider | undefined;
+  account: RegistryAccount | undefined;
+  selection: Extract<ReserveResult, { kind: 'reserved' }>;
+  failoverDisabled: boolean;
+}
+
+const RETRY = { kind: 'retry' } as const;
+
+function finished<T>(value: T): PoolStep<T> {
+  return { kind: 'done', result: { kind: 'result', value } };
+}
+
+function enabledProvider(providerId: string): RegistryProvider | undefined {
+  return loadRegistry().providers.find(item => item.id === providerId && item.enabled);
+}
+
+function servesPoolModel<T>(cache: NonNullable<RegistryProvider['modelsCache']>, provider: RegistryProvider | undefined,
+  options: PoolDispatchOptions<T>): boolean {
+  return cache.models.some(model => model.upstreamModelId === options.pool.modelId || model.id === options.pool.modelId
+    || (!!options.eligibleAccount && provider !== undefined
+      && [model.id, model.upstreamModelId].some(id => normalizeGoogleModelId(id, model.npm ?? provider.api.npm).id === options.pool.modelId)));
+}
+
+function unavailableAccountIds<T>(provider: RegistryProvider | undefined, accounts: RegistryAccount[],
+  options: PoolDispatchOptions<T>): string[] {
+  const explicit = options.accountId !== undefined;
+  const catalogued = !!provider?.modelsCache || accounts.some(account => account.modelsCache);
+  const unavailable = accounts.filter(account => {
+    const cache = provider && accountModelsCache(provider, account);
+    return account.modelDiscoveryError || (explicit && account.id !== options.accountId)
+      || (!!options.eligibleAccount && (!provider || !options.eligibleAccount(account, provider)))
+      || (catalogued && !cache)
+      || (cache && !servesPoolModel(cache, provider, options));
+  }).map(account => account.id);
+  if (provider && options.accountRejection) unavailable.push(...rejectedAccounts(provider, unavailable, options.accountRejection));
+  return unavailable;
+}
+
+function exhaustedStep<T>(selection: Extract<ReserveResult, { kind: 'exhausted' }>, provider: RegistryProvider | undefined,
+  failoverDisabled: boolean, state: PoolDispatchState<T>): PoolStep<T> {
+  const pinned = selection.accounts.find(item => item.accountId === provider?.pinnedAccountId);
+  if (!failoverDisabled && pinned
+    && (pinned.status === 'rate_limited' || pinned.status === 'exhausted')
+    && !state.excluded.includes(pinned.accountId)) {
+    state.failures.push(pinned);
+    state.excluded.push(pinned.accountId);
+    return RETRY;
+  }
+  if (state.lastFailure !== undefined && failoverDisabled) return finished(state.lastFailure);
+  const missingCredentialAccounts = state.missingCredentialAccounts;
+  return { kind: 'done', result: { kind: 'exhausted', attempted: state.attempted, accounts: [...state.failures, ...selection.accounts],
+    ...(missingCredentialAccounts.length ? { missingCredentialAccounts } : {}) } };
+}
+
+function billedAccount(latest: RegistryProvider | undefined, billingType: PoolKey['billingType'], accountId: string): RegistryAccount | undefined {
+  return latest && (latest.authType === 'none' ? 'api' : latest.authType ?? 'api') === billingType
+    ? latest.accounts?.find(item => item.id === accountId && item.enabled)
+    : undefined;
+}
+
+async function settleAttempt<T>(options: PoolDispatchOptions<T>, state: PoolDispatchState<T>, reserved: ReservedAttempt,
+  account: RegistryAccount, generation: string, result: PoolAttempt<T>): Promise<PoolStep<T>> {
+  if (result.kind === 'success') {
+    await confirmRecovery({ pool: options.pool, reservationId: reserved.selection.reservation.id, generation, now: Date.now() });
+    return finished(result.value);
+  }
+  if (!result.observation) return finished(result.value);
+  await recordObservation({ pool: options.pool, observation: result.observation, now: Date.now(), generation });
+  if (result.observation.status === 'auth_failure' && !reserved.selection.probe) return finished(result.value);
+  state.failures.push({ accountId: account.id, status: result.observation.status,
+    ...(result.observation.source.endsWith(':billing') ? { reason: 'billing' as const } : {}),
+    ...(result.observation.resetAt === undefined ? {} : { resetAt: result.observation.resetAt }) });
+  state.lastFailure = result.value;
+  if (reserved.failoverDisabled || (options.maxDispatches !== undefined && state.dispatches >= options.maxDispatches)) return finished(result.value);
+  return RETRY;
+}
+
+async function dispatchAccount<T>(options: PoolDispatchOptions<T>, state: PoolDispatchState<T>, reserved: ReservedAttempt,
+  account: RegistryAccount): Promise<PoolStep<T>> {
+  const auth = reserved.latest?.authType === 'none' && account.authRef === 'none:anonymous'
+    ? { apiKey: 'anonymous' } : await resolveProviderAccountAuth(options.pool.providerId, account);
+  if (!auth.apiKey) {
+    if (!options.skipMissingCredentials) throw new Error(`Credential unavailable for account ${account.id}`);
+    state.missingCredentialAccounts.push(account.id);
+    state.excluded.push(account.id);
+    if (reserved.failoverDisabled) return { kind: 'done', result: { kind: 'exhausted', attempted: state.attempted,
+      accounts: [...state.failures], missingCredentialAccounts: state.missingCredentialAccounts } };
+    return RETRY;
+  }
+  state.attempted.push(account.id);
+  state.excluded.push(account.id);
+  const generation = accountGeneration(account);
+  await recordPoolActivity(options.pool, account.id, state.excluded.length > 1, reserved.selection.switchReason);
+  state.dispatches++;
+  const result = await options.dispatch({ account, apiKey: auth.apiKey, oauthAccountId: auth.accountId, providerData: auth.providerData, generation });
+  return settleAttempt(options, state, reserved, account, generation, result);
+}
+
+async function attemptReservation<T>(options: PoolDispatchOptions<T>, state: PoolDispatchState<T>,
+  reserved: ReservedAttempt): Promise<PoolStep<T>> {
+  const { account, latest, selection } = reserved;
+  if (!account) {
+    state.attempted.push(selection.reservation.accountId);
+    state.excluded.push(selection.reservation.accountId);
+    return RETRY;
+  }
+  const selected = reserved.accounts.find(item => item.id === account.id);
+  if (!selected || accountGeneration(selected) !== accountGeneration(account)) return RETRY;
+  if ((options.eligibleAccount && (!latest || !options.eligibleAccount(account, latest)))
+    || (latest && options.accountRejection?.(account, latest))) {
+    state.excluded.push(account.id);
+    return RETRY;
+  }
+  return dispatchAccount(options, state, reserved, account);
+}
+
+async function dispatchRound<T>(options: PoolDispatchOptions<T>, state: PoolDispatchState<T>): Promise<PoolStep<T>> {
+  const provider = enabledProvider(options.pool.providerId);
+  const accounts = provider?.accounts ?? [];
+  const explicit = options.accountId !== undefined;
+  const unavailable = unavailableAccountIds(provider, accounts, options);
+  const preferences = loadPreferences();
+  const failoverDisabled = explicit || preferences.accountPoolFailover === false;
+  const selection = await reserveAccount({
+    pool: options.pool, sessionId: explicit ? undefined : options.sessionId,
+    accounts: accounts.map(account => ({ ...account, generation: accountGeneration(account) })),
+    balancing: explicit ? false : preferences.accountPoolBalancing !== false,
+    pinnedAccountId: explicit ? options.accountId : provider?.pinnedAccountId,
+    quotaThresholdPercent: failoverDisabled ? 0 : preferences.accountPoolQuotaThresholdPercent,
+    now: Date.now(), excludeAccountIds: [...state.excluded, ...unavailable],
+  });
+  if (selection.kind === 'exhausted') return exhaustedStep(selection, provider, failoverDisabled, state);
+  const latest = enabledProvider(options.pool.providerId);
+  const account = billedAccount(latest, options.pool.billingType, selection.reservation.accountId);
+  try {
+    return await attemptReservation(options, state, { accounts, latest, account, selection, failoverDisabled });
+  } finally {
+    await releaseReservation({ pool: options.pool, reservationId: selection.reservation.id, now: Date.now() });
+  }
+}
+
+export async function dispatchWithPool<T>(options: PoolDispatchOptions<T>): Promise<PoolDispatchResult<T>> {
+  const state: PoolDispatchState<T> = {
+    attempted: [], excluded: [], failures: [], lastFailure: undefined, dispatches: 0, missingCredentialAccounts: [],
+  };
   while (true) {
-    const provider = loadRegistry().providers.find(item => item.id === options.pool.providerId && item.enabled);
-    const accounts = provider?.accounts ?? [];
-    const explicit = options.accountId !== undefined;
-    const catalogued = !!provider?.modelsCache || accounts.some(account => account.modelsCache);
-    const unavailable = accounts.filter(account => {
-      const cache = provider && accountModelsCache(provider, account);
-      return account.modelDiscoveryError || (explicit && account.id !== options.accountId)
-        || (!!options.eligibleAccount && (!provider || !options.eligibleAccount(account, provider)))
-        || (catalogued && !cache)
-        || (cache && !cache.models.some(model => model.upstreamModelId === options.pool.modelId || model.id === options.pool.modelId
-          || (!!options.eligibleAccount && provider !== undefined
-            && [model.id, model.upstreamModelId].some(id => normalizeGoogleModelId(id, model.npm ?? provider.api.npm).id === options.pool.modelId))));
-    }).map(account => account.id);
-    const preferences = loadPreferences();
-    const selection = await reserveAccount({
-      pool: options.pool, sessionId: explicit ? undefined : options.sessionId,
-      accounts: accounts.map(account => ({ ...account, generation: accountGeneration(account) })),
-      balancing: explicit ? false : preferences.accountPoolBalancing !== false,
-      pinnedAccountId: explicit ? options.accountId : provider?.pinnedAccountId,
-      quotaThresholdPercent: explicit || preferences.accountPoolFailover === false ? 0 : preferences.accountPoolQuotaThresholdPercent,
-      now: Date.now(), excludeAccountIds: [...excluded, ...unavailable],
-    });
-    if (selection.kind === 'exhausted') {
-      const pinned = selection.accounts.find(item => item.accountId === provider?.pinnedAccountId);
-      if (!explicit && preferences.accountPoolFailover !== false && pinned
-        && (pinned.status === 'rate_limited' || pinned.status === 'exhausted')
-        && !excluded.includes(pinned.accountId)) {
-        failures.push(pinned);
-        excluded.push(pinned.accountId);
-        continue;
-      }
-      if (lastFailure !== undefined && (explicit || preferences.accountPoolFailover === false)) return { kind: 'result', value: lastFailure };
-      return { kind: 'exhausted', attempted, accounts: [...failures, ...selection.accounts],
-        ...(missingCredentialAccounts.length ? { missingCredentialAccounts } : {}) };
-    }
-    const latest = loadRegistry().providers.find(item => item.id === options.pool.providerId && item.enabled);
-    const account = latest && (latest.authType === 'none' ? 'api' : latest.authType ?? 'api') === options.pool.billingType
-      ? latest.accounts?.find(item => item.id === selection.reservation.accountId && item.enabled)
-      : undefined;
-    try {
-      if (!account) {
-        attempted.push(selection.reservation.accountId);
-        excluded.push(selection.reservation.accountId);
-        continue;
-      }
-      const selected = accounts.find(item => item.id === account.id);
-      if (!selected || accountGeneration(selected) !== accountGeneration(account)) continue;
-      if (options.eligibleAccount && (!latest || !options.eligibleAccount(account, latest))) {
-        excluded.push(account.id);
-        continue;
-      }
-      const auth = latest?.authType === 'none' && account.authRef === 'none:anonymous'
-        ? { apiKey: 'anonymous' } : await resolveProviderAccountAuth(options.pool.providerId, account);
-      if (!auth.apiKey) {
-        if (!options.skipMissingCredentials) throw new Error(`Credential unavailable for account ${account.id}`);
-        missingCredentialAccounts.push(account.id);
-        excluded.push(account.id);
-        if (explicit || preferences.accountPoolFailover === false) return { kind: 'exhausted', attempted,
-          accounts: [...failures], missingCredentialAccounts };
-        continue;
-      }
-      attempted.push(account.id);
-      excluded.push(account.id);
-      const generation = accountGeneration(account);
-      await recordPoolActivity(options.pool, account.id, excluded.length > 1, selection.switchReason);
-      dispatches++;
-      const result = await options.dispatch({ account, apiKey: auth.apiKey, oauthAccountId: auth.accountId, providerData: auth.providerData, generation });
-      if (result.kind === 'success') {
-        await confirmRecovery({ pool: options.pool, reservationId: selection.reservation.id, generation, now: Date.now() });
-        return { kind: 'result', value: result.value };
-      }
-      if (!result.observation) return { kind: 'result', value: result.value };
-      await recordObservation({ pool: options.pool, observation: result.observation, now: Date.now(), generation });
-      if (result.observation.status === 'auth_failure' && !selection.probe) return { kind: 'result', value: result.value };
-      failures.push({ accountId: account.id, status: result.observation.status,
-        ...(result.observation.source.endsWith(':billing') ? { reason: 'billing' as const } : {}),
-        ...(result.observation.resetAt === undefined ? {} : { resetAt: result.observation.resetAt }) });
-      lastFailure = result.value;
-      if (explicit || preferences.accountPoolFailover === false || (options.maxDispatches !== undefined && dispatches >= options.maxDispatches)) return { kind: 'result', value: result.value };
-    } finally {
-      await releaseReservation({ pool: options.pool, reservationId: selection.reservation.id, now: Date.now() });
-    }
+    const step = await dispatchRound(options, state);
+    if (step.kind === 'done') return step.result;
   }
 }

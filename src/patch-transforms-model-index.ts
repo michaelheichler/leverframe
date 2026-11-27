@@ -1,5 +1,5 @@
 import { ONE_M_CONTEXT_WINDOW } from './context-model-id.js';
-import { projectNativeEffort } from './patch-model-options.js';
+import { needsExplicitProviderEffort, projectNativeEffort } from './patch-model-options.js';
 import type { PatchScriptEffort, PatchScriptModelConfig, PatchScriptModelEntry } from './patch-transforms.js';
 
 const RESERVED_MODEL_ALIASES = new Set(['sonnet', 'opus', 'haiku', 'fable', 'opusplan', 'best', 'default']);
@@ -125,12 +125,13 @@ function indexContextModes(index: PatchModelIndex, id: string, spec: PatchScript
 }
 
 function indexEffort(index: PatchModelIndex, id: string, spec: PatchScriptModelEntry): void {
-  const projected = projectNativeEffort(spec.effort);
-  if (spec.effort?.levels.length && !projected) {
+  if (needsExplicitProviderEffort(spec.effort)) {
     for (const key of [...capabilityKeys(id), ...(spec.alias ? capabilityKeys(spec.alias) : [])]) {
       index.explicitProviderEffortKeys.add(key);
     }
+    return;
   }
+  const projected = projectNativeEffort(spec.effort);
   if (!projected) return;
   for (const key of capabilityKeys(spec.alias !== undefined ? String(spec.alias) : id)) index.effortByKey[key] = projected;
   if (spec.alias === undefined) return;

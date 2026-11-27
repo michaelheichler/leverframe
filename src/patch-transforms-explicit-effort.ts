@@ -21,7 +21,7 @@ export function applyExplicitProviderEffort(
   const resolver = [...source.matchAll(RESOLVER)];
   const serializer = [...source.matchAll(SERIALIZER)];
   if ((resolver.length === 0 || serializer.length === 0) && !marked) {
-    return outcome(source, 'SKIP', 'Explicit provider effort anchors unavailable for this Claude version');
+    return outcome(source, 'FAIL', 'Explicit provider effort anchors unavailable for this Claude version');
   }
   const resolve = resolver[0];
   const wire = serializer[0];

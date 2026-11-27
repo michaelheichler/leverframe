@@ -40,6 +40,7 @@ interface SdkPoolOptions {
   deferRoutingFailure?: boolean;
   sessionId?: string;
   eligibleAccount?: Parameters<typeof dispatchWithPool>[0]['eligibleAccount'];
+  accountRejection?: Parameters<typeof dispatchWithPool>[0]['accountRejection'];
   clientModelId: string;
   stream: boolean;
   signal: AbortSignal;
@@ -221,6 +222,7 @@ export async function dispatchSdkPool(options: SdkPoolOptions): Promise<void> {
     sessionId: options.sessionId,
     accountId: route.accountId,
     eligibleAccount: options.eligibleAccount,
+    accountRejection: options.accountRejection,
     maxDispatches: options.selectorAttemptFetch ? 1 : resolveTemplateCapabilities(route)?.maxDispatches,
     skipMissingCredentials: options.deferRoutingFailure === true,
     dispatch: async binding => {

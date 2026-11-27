@@ -114,10 +114,11 @@ async function refreshCatalog(): Promise<CatalogRefresh> {
   }
 }
 
-export function refreshScheduledProviderCatalog(
+export async function refreshScheduledProviderCatalog(
   providerIds: ReadonlySet<string>,
   maxAgeMs: number,
 ): Promise<RefreshModelsResult> {
+  await catalogRefreshInFlight;
   return refreshAllProviderModels(resolveCatalogCredential, { providerIds, maxAgeMs });
 }
 

@@ -125,6 +125,37 @@ it('does not substitute a different Anthropic effort for an unlisted value', () 
   })).toBeUndefined();
 });
 
+const google = '@ai-sdk/google';
+const geminiModel = 'gemini-3-pro-preview';
+const googleCatalog = { reasoning: true, supportedReasoningEfforts: ['low', 'high', 'xhigh', 'max', 'none'] };
+const UNSENDABLE_GOOGLE_EFFORTS = ['xhigh', 'max', 'none'];
+
+// Principle: Use the framework's parameterization, or `subTest` in unittest, so each case reports on its own.
+it.each(UNSENDABLE_GOOGLE_EFFORTS)('omits the Google effort %s that the SDK cannot send as thinkingLevel', effort => {
+  expect(effortProviderOptions(google, effort, geminiModel, googleCatalog)).toBeUndefined();
+});
+
+// Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
+it('sends a listed Google thinking level unchanged', () => {
+  expect(effortProviderOptions(google, 'high', geminiModel, googleCatalog)).toEqual({
+    google: { thinkingConfig: { thinkingLevel: 'high', includeThoughts: true } },
+  });
+});
+
+// Principle: It applies only to code that changes no global or internal state, so the return value is the only thing to check.
+it('lists only SDK-accepted Google thinking levels', () => {
+  expect(getReasoningCapabilities(google, geminiModel, {
+    supportedReasoningEfforts: ['minimal', 'low', 'high', 'xhigh', 'max'], defaultReasoningEffort: 'xhigh',
+  })).toMatchObject({ levels: ['minimal', 'low', 'high'], defaultLevel: '', mode: 'controllable' });
+});
+
+// Principle: It applies only to code that changes no global or internal state, so the return value is the only thing to check.
+it('treats a Google catalog with only unsendable levels as internal-only', () => {
+  expect(getReasoningCapabilities(google, geminiModel, {
+    reasoning: true, supportedReasoningEfforts: ['xhigh', 'max'],
+  })).toMatchObject({ levels: [], mode: 'internal-only', wireFormat: { kind: 'google-thinking-config' } });
+});
+
 it('sends the reported xhigh effort in the Anthropic Messages request', async () => {
   const modelId = 'claude-opus-5-5';
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({

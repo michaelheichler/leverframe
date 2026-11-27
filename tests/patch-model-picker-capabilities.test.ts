@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { applyConfiguredModelPicker } from '../src/patch-model-options.js';
 import { applyLeverframePatches, type PatchScriptModelConfig } from '../src/patch-transforms.js';
 
 const CLAUDE_FIXTURE = readFileSync(new URL('./fixtures/claude-patch-sites.js', import.meta.url), 'utf8');
@@ -10,6 +11,17 @@ function pickerOptions(config: PatchScriptModelConfig): unknown[] {
     .exec(patched)?.[1];
   expect(encoded).toBeDefined();
   return JSON.parse(JSON.parse(encoded ?? '"[]"') as string) as unknown[];
+}
+
+function configuredPickerDescriptions(config: PatchScriptModelConfig): string[] {
+  const { content } = applyConfiguredModelPicker(CLAUDE_FIXTURE, {
+    identities: Object.keys(config), aliases: {}, displays: {}, models: config,
+  });
+  const encoded = /\/\*ccpatch:model-picker-options\*\/var __lfcModelPickerOptions=JSON\.parse\(("(?:[^"\\]|\\.)*")\)/
+    .exec(content)?.[1];
+  expect(encoded).toBeDefined();
+  const options = JSON.parse(JSON.parse(encoded ?? '"[]"') as string) as Array<{ description: string }>;
+  return options.map(option => option.description);
 }
 
 describe('model picker labels and capabilities', () => {
@@ -53,5 +65,16 @@ describe('model picker labels and capabilities', () => {
     });
 
     expect(options).toContainEqual(expect.objectContaining({ value: id, badge: 'AUTO' }));
+  });
+
+  // Principle: The test compares output that carries more detail than the behavior needs, so any change to that detail breaks it.
+  it('lists every provider effort level for a mixed ladder', () => {
+    const levels = ['minimal', 'low', 'medium', 'high'];
+
+    const [description] = configuredPickerDescriptions({
+      'leverframe:openai:gpt': { effort: { levels, defaultLevel: 'low' } },
+    });
+
+    expect(description?.endsWith(levels.join(', '))).toBe(true);
   });
 });
