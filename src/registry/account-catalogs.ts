@@ -6,11 +6,15 @@ import { randomUUID } from 'node:crypto';
 import { primaryRegistryAccountId } from './account-cache.js';
 
 type AccountDiscovery = (account: RegistryAccount) => Promise<{ models: CachedModel[]; oauthAccountId?: string }>;
-type AccountCatalog = Awaited<ReturnType<AccountDiscovery>> & { fetchedAt: string };
+type DiscoveredCatalog = Awaited<ReturnType<AccountDiscovery>>;
+type AccountCatalog = DiscoveredCatalog & { fetchedAt: string };
+type PublishedCache = RegistryAccount['modelsCache'];
 
 type DiscoveryClaim =
   | { kind: 'manual'; generation: string }
   | { kind: 'scheduled'; generation?: string; fetchedAt?: string };
+
+export type PrimaryCatalogClaim = { accountId: string; authRef: string; claim: DiscoveryClaim };
 
 function liveAccount(registry: ProviderRegistry, provider: RegistryProvider, account: RegistryAccount) {
   const current = registry.providers.find(item => item.id === provider.id && item.enabled);
@@ -18,9 +22,16 @@ function liveAccount(registry: ProviderRegistry, provider: RegistryProvider, acc
   return current && target ? { current, target } : undefined;
 }
 
-function holdsClaim(target: RegistryAccount, claim: DiscoveryClaim): boolean {
+function livePrimaryAccount(registry: ProviderRegistry, provider: RegistryProvider) {
+  const current = registry.providers.find(item => item.id === provider.id && item.enabled);
+  const primaryId = current && primaryRegistryAccountId(current);
+  const target = current?.accounts?.find(item => item.id === primaryId && item.enabled);
+  return current && target ? { current, target } : undefined;
+}
+
+function holdsClaim(target: RegistryAccount, claim: DiscoveryClaim, publishedCache: PublishedCache = target.modelsCache): boolean {
   if (target.modelDiscoveryGeneration !== claim.generation) return false;
-  return claim.kind === 'manual' || target.modelsCache?.fetchedAt === claim.fetchedAt;
+  return claim.kind === 'manual' || publishedCache?.fetchedAt === claim.fetchedAt;
 }
 
 function claimManualDiscovery(target: RegistryAccount): DiscoveryClaim {
@@ -29,8 +40,8 @@ function claimManualDiscovery(target: RegistryAccount): DiscoveryClaim {
   return { kind: 'manual', generation };
 }
 
-function claimScheduledDiscovery(target: RegistryAccount): DiscoveryClaim {
-  return { kind: 'scheduled', generation: target.modelDiscoveryGeneration, fetchedAt: target.modelsCache?.fetchedAt };
+function claimScheduledDiscovery(target: RegistryAccount, publishedCache: PublishedCache = target.modelsCache): DiscoveryClaim {
+  return { kind: 'scheduled', generation: target.modelDiscoveryGeneration, fetchedAt: publishedCache?.fetchedAt };
 }
 
 function claimDiscovery(provider: RegistryProvider, account: RegistryAccount, scheduled: boolean): DiscoveryClaim | undefined {
@@ -41,17 +52,38 @@ function claimDiscovery(provider: RegistryProvider, account: RegistryAccount, sc
   });
 }
 
+function publishProviderCache(provider: RegistryProvider, cache: AccountCatalog): void {
+  provider.modelsCache = cache;
+  provider.refreshedAt = cache.fetchedAt;
+  delete provider.modelDiscoveryError;
+}
+
 function publishAccountCatalog(provider: RegistryProvider, account: RegistryAccount, claim: DiscoveryClaim, cache: AccountCatalog): boolean {
   return updateRegistry(registry => {
     const live = liveAccount(registry, provider, account);
     if (!live || !holdsClaim(live.target, claim)) return false;
     live.target.modelsCache = cache;
     delete live.target.modelDiscoveryError;
-    if (live.target.id === primaryRegistryAccountId(live.current)) {
-      live.current.modelsCache = cache;
-      live.current.refreshedAt = cache.fetchedAt;
-      delete live.current.modelDiscoveryError;
-    }
+    if (live.target.id === primaryRegistryAccountId(live.current)) publishProviderCache(live.current, cache);
+    return true;
+  });
+}
+
+export function claimPrimaryCatalogDiscovery(provider: RegistryProvider, scheduled: boolean): PrimaryCatalogClaim | undefined {
+  return updateRegistry(registry => {
+    const live = livePrimaryAccount(registry, provider);
+    if (!live) return undefined;
+    const claim = scheduled ? claimScheduledDiscovery(live.target, live.current.modelsCache) : claimManualDiscovery(live.target);
+    return { accountId: live.target.id, authRef: live.target.authRef, claim };
+  });
+}
+
+export function publishPrimaryCatalog(provider: RegistryProvider, primary: PrimaryCatalogClaim, catalog: DiscoveredCatalog): boolean {
+  return updateRegistry(registry => {
+    const live = livePrimaryAccount(registry, provider);
+    if (!live || live.target.id !== primary.accountId || live.target.authRef !== primary.authRef) return false;
+    if (!holdsClaim(live.target, primary.claim, live.current.modelsCache)) return false;
+    publishProviderCache(live.current, { ...catalog, fetchedAt: new Date().toISOString() });
     return true;
   });
 }

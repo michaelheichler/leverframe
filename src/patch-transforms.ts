@@ -12,7 +12,7 @@ import { indexPatchModels, type PatchModelIndex } from './patch-transforms-model
 export { projectNativeEffort, shortDisplayName } from './patch-model-options.js';
 export { ROUTING_RECOVERY_ENTRY } from './patch-transforms-routing-composition.js';
 
-export const PATCH_TRANSFORMS_VERSION = 28;
+export const PATCH_TRANSFORMS_VERSION = 29;
 
 export interface PatchScriptModelEntry {
   routingEnabled?: true;
@@ -357,7 +357,7 @@ function patchDefaultEffort(run: PatchRun, models: PatchModelIndex): void {
 }
 
 function patchExplicitProviderEffort(run: PatchRun, models: PatchModelIndex): void {
-  const explicitEffort = applyExplicitProviderEffort(run.js, [...models.explicitProviderEffortKeys]);
+  const explicitEffort = applyExplicitProviderEffort(run.js, [...models.explicitProviderEffortKeys], models.providerOnlyEffortByKey);
   if (explicitEffort.result.status !== 'SKIP' || explicitEffort.result.extra) run.report.push(explicitEffort.result);
   if (explicitEffort.result.status === 'FAIL') {
     run.fail('leverframe patch: required patch failed: ' + (explicitEffort.result.extra ?? explicitEffort.result.name));

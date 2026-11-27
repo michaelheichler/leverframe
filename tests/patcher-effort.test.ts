@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { applyLeverframePatches, PatchApplyError } from '../src/patch-transforms.js';
 
@@ -195,13 +196,16 @@ describe('PATCH 8/9 ladder validation and PATCH 13 routing', () => {
   });
 
   // Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
-  it('routes a mixed native and provider-only ladder through explicit provider effort', () => {
+  it('keeps native controls for a mixed ladder', () => {
     const out = runPatchScript({
       ...capabilityConfig,
       'leverframe:openai:gpt': { alias: 'gx', effort: { levels: ['minimal', 'low', 'medium', 'high'], defaultLevel: 'low' } },
     }, withExplicitEffortAnchors());
-    expect(embeddedProviderEffortIds(out)).toEqual(expect.arrayContaining(['gx', 'leverframe:openai:gpt']));
-    expect(executeCapability(out, 'OI', 'gx', true)).toBe(false);
+    expect({
+      capability: executeCapability(out, 'OI', 'gx', false),
+      providerEffortIds: embeddedProviderEffortIds(out),
+      defaultEffort: executeDefaultEffort(out, 'gx', 'high'),
+    }).toEqual({ capability: true, providerEffortIds: [], defaultEffort: 'low' });
   });
 });
 
@@ -308,5 +312,92 @@ describe('PATCH 8a effort capability on a normalized model identity', () => {
     expect(capability('extended[1m]')).toBe(true);
     expect(capability('blocked[1m]')).toBe(false);
     expect(capability('native[1m]')).toBe(true);
+  });
+});
+
+const MIXED_LADDER_CONFIG = {
+  'leverframe:openai:gpt': { alias: 'gx', effort: { levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'low' } },
+  'leverframe:provider:sparse': { alias: 'sp', effort: { levels: ['minimal', 'low'], defaultLevel: 'low' } },
+};
+
+const TURN_DECLARATIONS = ['OI', 'IXe', 'eqe', 'ait', 'sy', 'Yxt'];
+
+interface EffortTurn {
+  model: string;
+  sessionEffort?: string | undefined;
+  turnEffort?: string | undefined;
+}
+
+interface EffortTurnOutcome {
+  serialized: { effort?: string };
+  OI: boolean;
+  IXe: boolean;
+  eqe: boolean;
+  ait: string;
+}
+
+function patchedTurnDeclarations(source: string): string {
+  return source.split('\n')
+    .filter(line => TURN_DECLARATIONS.some(name => line.startsWith(`function ${name}(`)))
+    .join('\n');
+}
+
+function runEffortTurn({ model, sessionEffort, turnEffort }: EffortTurn): EffortTurnOutcome {
+  const patched = runPatchScript(MIXED_LADDER_CONFIG, withExplicitEffortAnchors());
+  return runInNewContext(
+    `${patchedTurnDeclarations(patched)};var ev=OI;var F=ait;const serialized={};`
+      + 'Yxt(sy(model,void 0,{turnEffort}),serialized,null,[],model);'
+      + '({serialized,OI:OI(model),IXe:IXe(model),eqe:eqe(model),ait:ait(model)})',
+    {
+      model, turnEffort,
+      process: { env: { LEVERFRAME_CONTEXT_SELECTION_BASE_URL: 'http://127.0.0.1:3401' } },
+      SNr: () => false,
+      Ede: () => undefined,
+      lo: (id: string) => id,
+      ww: () => ({ default_effort: 'high' }),
+      dZ: (id: string) => id,
+      pe: () => null,
+      UT: () => false,
+      _1e: () => (sessionEffort === undefined ? undefined : { effort: sessionEffort }),
+      rE: () => undefined,
+      xwn: (_model: string, effort: string) => effort,
+      Cwn: (effort: string) => effort,
+      M7: 'fixture-effort-beta',
+    },
+  ) as EffortTurnOutcome;
+}
+
+const MIXED_LADDER_PRECEDENCE: Array<[name: string, sessionEffort: string, turnEffort: string | undefined, effort: string]> = [
+  ['keeps the native session effort for a mixed ladder', 'xhigh', undefined, 'xhigh'],
+  ['keeps native precedence for a native turn level on a mixed ladder', 'xhigh', 'medium', 'xhigh'],
+  ['forwards a provider-only turn level on a mixed ladder', 'xhigh', 'none', 'none'],
+];
+
+const PATCH_13_ONLY_TURNS = [
+  { turnEffort: 'minimal', serialized: { effort: 'minimal' } },
+  { turnEffort: undefined, serialized: {} },
+];
+
+describe('PATCH 8/9/13 effort on a mixed native and provider-only ladder', () => {
+  // Principle: It applies only to code that changes no global or internal state, so the return value is the only thing to check.
+  it('grants native effort controls and the configured default to a mixed ladder', () => {
+    expect(runEffortTurn({ model: 'gx' })).toEqual({ serialized: { effort: 'low' }, OI: true, IXe: true, eqe: true, ait: 'low' });
+  });
+
+  // Principle: Use the framework's parameterization, or `subTest` in unittest, so each case reports on its own.
+  it.each(MIXED_LADDER_PRECEDENCE)('%s', (_name, sessionEffort, turnEffort, effort) => {
+    expect(runEffortTurn({ model: 'gx', sessionEffort, turnEffort }).serialized).toEqual({ effort });
+  });
+
+  // Principle: Use the framework's parameterization, or `subTest` in unittest, so each case reports on its own.
+  it.each(PATCH_13_ONLY_TURNS)('keeps PATCH 13-only behaviour for a ladder without native projection (turn $turnEffort)', ({ turnEffort, serialized }) => {
+    const { OI, serialized: actual } = runEffortTurn({ model: 'sp', turnEffort });
+    expect({ OI, serialized: actual }).toEqual({ OI: false, serialized });
+  });
+
+  // Principle: The contract has to stay stable, so pinning it in a test is correct.
+  it('reapplies a mixed-ladder patch byte-identically', () => {
+    const once = runPatchScript(MIXED_LADDER_CONFIG, withExplicitEffortAnchors());
+    expect(runPatchScript(MIXED_LADDER_CONFIG, once)).toBe(once);
   });
 });

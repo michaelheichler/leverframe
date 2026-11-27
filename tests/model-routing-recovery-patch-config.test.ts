@@ -124,7 +124,7 @@ it('keeps a fresh disabled hash stable while recovery-only changes the patch has
   expect(recovery.config[ROUTING_RECOVERY_ENTRY]).toMatchObject({ routingRecoveryOnly: true });
   expect(Object.keys(recovery.config)).toHaveLength(Object.keys(firstOff.config).length + 1);
   expect(computePatchConfigHash(firstOff.config)).toBe(computePatchConfigHash(secondOff.config));
-  expect(computePatchConfigHash(firstOff.config)).toBe('659856c81250333ac6070cf77df70ccb7c7d142685188332ca78dddc50ade41e');
+  expect(computePatchConfigHash(firstOff.config)).toBe('472408798cf0d1b300a2349b3d95baebf0fc121922632fb15590dee28f122cfc');
   expect(computePatchConfigHash(recovery.config)).not.toBe(computePatchConfigHash(firstOff.config));
 });
 

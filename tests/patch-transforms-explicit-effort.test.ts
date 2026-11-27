@@ -83,3 +83,9 @@ it.each(MISSING_ANCHOR_CASES)('$outcome on missing anchors when $providerModelId
   expect({ content, name: result.name, status: result.status })
     .toEqual({ content: source, name: 'PATCH 13: explicit provider effort', status });
 });
+
+// Principle: Resistance to refactoring is not negotiable, because a test that fails on every refactor trains the team to ignore failures.
+it('patches identically when the provider-only level map is empty', () => {
+  expect(applyExplicitProviderEffort(CLAUDE_EFFORT_SOURCE, [GO_ALIAS, GO_ID], {}).content)
+    .toBe(applyExplicitProviderEffort(CLAUDE_EFFORT_SOURCE, [GO_ALIAS, GO_ID]).content);
+});

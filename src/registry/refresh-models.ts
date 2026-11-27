@@ -438,7 +438,7 @@ export async function refreshProviderModels(
         ? discoverOAuthProviderModels(source, key) : discoverApiProviderModels(source, key), scheduled);
     }
     let result = providerId === 'antigravity'
-      ? await refreshAntigravityProviderModels(registry.providers.find(entry => entry.id === providerId))
+      ? await refreshAntigravityProviderModels(configured, scheduled)
       : await refreshProviderModelsInner(providerId, apiKey, registry, scheduled);
     const provider = registry.providers.find(entry => entry.id === providerId);
     if (

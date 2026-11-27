@@ -181,13 +181,22 @@ function prepareProxySdk(state: ProxyMessageContext, openAiOAuth: boolean) {
     ? req.headers['x-claude-code-session-id'][0] : req.headers['x-claude-code-session-id'];
   const claudeSessionId = extractClaudeSessionId(anthropicBody, claudeSessionIdHeader);
   const sdkRequestBody: AnthropicRequest = { ...anthropicBody, model: clientModelId, messages: anthropicBody.messages ?? [] };
-  const effort = anthropicEffortFromRequest(sdkRequestBody);
+  let requiredEffort = anthropicEffortFromRequest(sdkRequestBody);
+  let firstParams: SdkCallParams | undefined;
   return {
     claudeSessionId,
-    accountRejection: effort ? (account: RegistryAccount, provider: RegistryProvider) =>
-      effortRejection(currentAccountEffort(route, account, provider), effort) : undefined,
-    params: (account?: RegistryAccount) =>
-      translateProxySdk(state, sdkRequestBody, openAiOAuth, claudeSessionId, currentAccountEffort(route, account)),
+    accountRejection: (account: RegistryAccount, provider: RegistryProvider) => requiredEffort
+      ? effortRejection(currentAccountEffort(route, account, provider), requiredEffort) : undefined,
+    params: (account?: RegistryAccount) => {
+      if (firstParams) return firstParams;
+      const accountRoute = currentAccountEffort(route, account);
+      firstParams = translateProxySdk(state, sdkRequestBody, openAiOAuth, claudeSessionId, accountRoute);
+      const defaultEffort = accountRoute.defaultReasoningEffort;
+      if (!requiredEffort && !state.routingBound && defaultEffort && !effortRejection(accountRoute, defaultEffort)) {
+        requiredEffort = defaultEffort;
+      }
+      return firstParams;
+    },
   };
 }
 

@@ -1,5 +1,5 @@
 import { ONE_M_CONTEXT_WINDOW } from './context-model-id.js';
-import { needsExplicitProviderEffort, projectNativeEffort } from './patch-model-options.js';
+import { projectNativeEffort, providerOnlyEffortLevels } from './patch-model-options.js';
 import type { PatchScriptEffort, PatchScriptModelConfig, PatchScriptModelEntry } from './patch-transforms.js';
 
 const RESERVED_MODEL_ALIASES = new Set(['sonnet', 'opus', 'haiku', 'fable', 'opusplan', 'best', 'default']);
@@ -19,6 +19,7 @@ export interface PatchModelIndex {
   contextSelectionIds: string[];
   configuredCapabilityKeys: Set<string>;
   explicitProviderEffortKeys: Set<string>;
+  providerOnlyEffortByKey: Record<string, string[]>;
   effortByKey: Record<string, PatchScriptEffort>;
 }
 
@@ -125,17 +126,15 @@ function indexContextModes(index: PatchModelIndex, id: string, spec: PatchScript
 }
 
 function indexEffort(index: PatchModelIndex, id: string, spec: PatchScriptModelEntry): void {
-  if (needsExplicitProviderEffort(spec.effort)) {
-    for (const key of [...capabilityKeys(id), ...(spec.alias ? capabilityKeys(spec.alias) : [])]) {
-      index.explicitProviderEffortKeys.add(key);
-    }
-    return;
+  const native = projectNativeEffort(spec.effort);
+  const providerOnly = providerOnlyEffortLevels(spec.effort);
+  const keys = [...(spec.alias === undefined ? [] : capabilityKeys(String(spec.alias))), ...capabilityKeys(id)];
+  for (const key of keys) {
+    if (native) index.effortByKey[key] = native;
+    if (providerOnly.length === 0) continue;
+    if (native) index.providerOnlyEffortByKey[key] = providerOnly;
+    else index.explicitProviderEffortKeys.add(key);
   }
-  const projected = projectNativeEffort(spec.effort);
-  if (!projected) return;
-  for (const key of capabilityKeys(spec.alias !== undefined ? String(spec.alias) : id)) index.effortByKey[key] = projected;
-  if (spec.alias === undefined) return;
-  for (const key of capabilityKeys(id)) index.effortByKey[key] = projected;
 }
 
 function emptyModelIndex(): PatchModelIndex {
@@ -149,6 +148,7 @@ function emptyModelIndex(): PatchModelIndex {
     contextSelectionIds: [],
     configuredCapabilityKeys: new Set(),
     explicitProviderEffortKeys: new Set(),
+    providerOnlyEffortByKey: emptyRecord(),
     effortByKey: emptyRecord(),
   };
 }

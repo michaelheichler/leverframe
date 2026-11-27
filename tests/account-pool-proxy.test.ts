@@ -106,13 +106,23 @@ const grokPool: PoolKey = { providerId: grokProviderId, modelId: grokModelId, bi
 
 interface CompatibleCall { authorization: string | undefined; effort: unknown }
 
-async function startCompatibleUpstream(): Promise<{ baseURL: string; calls: CompatibleCall[]; close: () => Promise<void> }> {
+async function startCompatibleUpstream(rejects: (authorization?: string) => boolean = () => false): Promise<{
+  baseURL: string; calls: CompatibleCall[]; bodies: string[]; close: () => Promise<void>;
+}> {
   const calls: CompatibleCall[] = [];
+  const bodies: string[] = [];
   const server = http.createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { reasoning_effort?: unknown };
+    const raw = Buffer.concat(chunks).toString('utf8');
+    const body = JSON.parse(raw) as { reasoning_effort?: unknown };
+    bodies.push(raw);
     calls.push({ authorization: request.headers.authorization, effort: body.reasoning_effort });
+    if (rejects(request.headers.authorization)) {
+      response.writeHead(429, { 'Content-Type': 'application/json', 'retry-after': '3600' });
+      response.end(JSON.stringify({ error: { type: 'rate_limit_exceeded', message: 'limited' } }));
+      return;
+    }
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({
       id: 'chatcmpl-fixture', object: 'chat.completion', created: 1, model: grokModelId,
@@ -122,7 +132,7 @@ async function startCompatibleUpstream(): Promise<{ baseURL: string; calls: Comp
   });
   const port = await listen(server);
   return {
-    baseURL: `http://127.0.0.1:${port}/v1`, calls,
+    baseURL: `http://127.0.0.1:${port}/v1`, calls, bodies,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
@@ -130,18 +140,21 @@ async function startCompatibleUpstream(): Promise<{ baseURL: string; calls: Comp
   };
 }
 
-function effortAccount(id: string, authRef: string, levels: string[]) {
+function effortAccount(id: string, authRef: string, levels: string[], defaultLevel?: string) {
   return {
     id, authRef, enabled: true,
     modelsCache: {
       fetchedAt: '2026-11-25T15:00:00.000Z',
       models: [{ id: grokModelId, upstreamModelId: grokModelId, name: 'Grok effort fixture', modelFormat: 'openai' as const,
-        reasoning: true, supportedParameters: ['reasoning_effort'], supportedReasoningEfforts: levels }],
+        reasoning: true, supportedParameters: ['reasoning_effort'], supportedReasoningEfforts: levels,
+        ...(defaultLevel ? { defaultReasoningEffort: defaultLevel } : {}) }],
     },
   };
 }
 
-function saveEffortAccounts(baseURL: string, alphaLevels: string[], betaLevels: string[]): void {
+function saveEffortAccounts(
+  baseURL: string, alphaLevels: string[], betaLevels: string[], alphaDefault?: string, betaDefault?: string,
+): void {
   savePreferences({ accountPoolBalancing: false });
   saveRegistry({
     schemaVersion: 1,
@@ -150,8 +163,8 @@ function saveEffortAccounts(baseURL: string, alphaLevels: string[], betaLevels: 
       authType: 'api', authRef: 'env:ACCOUNT_ALPHA_FIXTURE', pinnedAccountId: 'alpha', addedAt: '2026-11-25',
       api: { npm: '@ai-sdk/openai-compatible', url: baseURL },
       accounts: [
-        effortAccount('alpha', 'env:ACCOUNT_ALPHA_FIXTURE', alphaLevels),
-        effortAccount('beta', 'env:ACCOUNT_BETA_FIXTURE', betaLevels),
+        effortAccount('alpha', 'env:ACCOUNT_ALPHA_FIXTURE', alphaLevels, alphaDefault),
+        effortAccount('beta', 'env:ACCOUNT_BETA_FIXTURE', betaLevels, betaDefault),
       ],
     }],
   });
@@ -165,14 +178,14 @@ function grokRoute(baseURL: string): ProxyRoute {
   };
 }
 
-async function postHighEffort(baseURL: string): Promise<number> {
+async function postWithEffort(baseURL: string, effort?: string): Promise<number> {
   const route = grokRoute(baseURL);
   const proxy = await startProxyCatalog([route], route.aliasId);
   try {
     const response = await fetch(`http://127.0.0.1:${proxy.port}/v1/messages`, {
       method: 'POST', headers: { authorization: `Bearer ${proxy.token}`, 'content-type': 'application/json' },
       body: JSON.stringify({
-        model: route.aliasId, max_tokens: 20, output_config: { effort: 'high' },
+        model: route.aliasId, max_tokens: 20, ...(effort ? { output_config: { effort } } : {}),
         messages: [{ role: 'user', content: 'fixture request' }],
       }),
     });
@@ -531,7 +544,7 @@ it('selects an effort-capable account ahead of an incompatible pin', async () =>
   saveEffortAccounts(upstream.baseURL, ['low'], ['high']);
 
   try {
-    const status = await postHighEffort(upstream.baseURL);
+    const status = await postWithEffort(upstream.baseURL, 'high');
 
     expect(status).toBe(200);
     expect(upstream.calls).toEqual([{ authorization: 'Bearer beta-local-credential', effort: 'high' }]);
@@ -555,7 +568,7 @@ it('reports pool capacity when the only effort-capable account is rate-limited',
   });
 
   try {
-    const status = await postHighEffort(upstream.baseURL);
+    const status = await postWithEffort(upstream.baseURL, 'high');
 
     expect(status).toBe(429);
     expect(upstream.calls).toEqual([]);
@@ -570,10 +583,63 @@ it('rejects an effort that no enabled pool account supports before dispatch', as
   saveEffortAccounts(upstream.baseURL, ['low'], ['low']);
 
   try {
-    const status = await postHighEffort(upstream.baseURL);
+    const status = await postWithEffort(upstream.baseURL, 'high');
 
     expect(status).toBe(400);
     expect(upstream.calls).toEqual([]);
+  } finally {
+    await upstream.close();
+  }
+});
+
+// Principle: The best protection includes them in the test scope, so the test checks the assumptions the code makes about them.
+it('replays the first account default effort and identical body on failover', async () => {
+  const upstream = await startCompatibleUpstream(authorization => authorization === 'Bearer alpha-local-credential');
+  saveEffortAccounts(upstream.baseURL, ['high'], ['low', 'high'], 'high', 'low');
+
+  try {
+    const status = await postWithEffort(upstream.baseURL);
+
+    expect(status).toBe(200);
+    expect(upstream.calls).toEqual([
+      { authorization: 'Bearer alpha-local-credential', effort: 'high' },
+      { authorization: 'Bearer beta-local-credential', effort: 'high' },
+    ]);
+    expect(upstream.bodies[1]).toBe(upstream.bodies[0]);
+  } finally {
+    await upstream.close();
+  }
+});
+
+// Principle: That makes it an unmanaged dependency, so the test mocks it and checks the calls.
+it('reports pool capacity instead of failing over to an account without the replayed default effort', async () => {
+  const upstream = await startCompatibleUpstream(authorization => authorization === 'Bearer alpha-local-credential');
+  saveEffortAccounts(upstream.baseURL, ['high'], ['low'], 'high', 'low');
+
+  try {
+    const status = await postWithEffort(upstream.baseURL);
+
+    expect(status).toBe(429);
+    expect(upstream.calls).toEqual([{ authorization: 'Bearer alpha-local-credential', effort: 'high' }]);
+  } finally {
+    await upstream.close();
+  }
+});
+
+// Principle: The contract has to stay stable, so pinning it in a test is correct.
+it('keeps a failover retry free of the second account default when the first account has none', async () => {
+  const upstream = await startCompatibleUpstream(authorization => authorization === 'Bearer alpha-local-credential');
+  saveEffortAccounts(upstream.baseURL, ['high'], ['low', 'high'], undefined, 'low');
+
+  try {
+    const status = await postWithEffort(upstream.baseURL);
+
+    expect(status).toBe(200);
+    expect(upstream.calls).toEqual([
+      { authorization: 'Bearer alpha-local-credential', effort: undefined },
+      { authorization: 'Bearer beta-local-credential', effort: undefined },
+    ]);
+    expect(upstream.bodies[1]).toBe(upstream.bodies[0]);
   } finally {
     await upstream.close();
   }

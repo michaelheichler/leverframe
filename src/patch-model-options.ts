@@ -16,10 +16,14 @@ export function projectNativeEffort(effort: PatchScriptEffort | undefined): Patc
   return { levels, defaultLevel: effort.defaultLevel };
 }
 
+export function providerOnlyEffortLevels(effort: PatchScriptEffort | undefined): string[] {
+  if (!effort?.levels?.length) return [];
+  const nativeLevels = new Set(projectNativeEffort(effort)?.levels);
+  return [...new Set(effort.levels)].filter(level => !nativeLevels.has(level));
+}
+
 export function needsExplicitProviderEffort(effort: PatchScriptEffort | undefined): boolean {
-  if (!effort?.levels?.length) return false;
-  const native = projectNativeEffort(effort);
-  return !native || native.levels.length !== new Set(effort.levels).size;
+  return providerOnlyEffortLevels(effort).length > 0;
 }
 
 export function shortDisplayName(display: string | undefined): string | undefined {
