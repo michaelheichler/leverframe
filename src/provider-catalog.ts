@@ -8,6 +8,7 @@ import { refreshAllProviderModels, type RefreshModelsResult } from './registry/r
 import { resolveTemplateCapabilities } from './provider-template-capabilities.js';
 import type { LocalProvider } from './types.js';
 import type { ServerModelInfo } from './server/models.js';
+import type { RegistryProvider } from './registry/types.js';
 
 export async function fetchProviderCatalog(
   opts?: { agent?: CompatibilityAgent },
@@ -97,11 +98,13 @@ interface CatalogRefresh {
 
 let catalogRefreshInFlight: Promise<CatalogRefresh> | undefined;
 
+function resolveCatalogCredential(provider: RegistryProvider): Promise<string | null> {
+  return resolveProviderCredential(provider.id, provider.authRef);
+}
+
 async function refreshCatalog(): Promise<CatalogRefresh> {
   try {
-    const refresh = await refreshAllProviderModels(async provider =>
-      resolveProviderCredential(provider.id, provider.authRef),
-    );
+    const refresh = await refreshAllProviderModels(resolveCatalogCredential);
     return { refresh };
   } catch (error) {
     return {
@@ -109,6 +112,13 @@ async function refreshCatalog(): Promise<CatalogRefresh> {
       refreshError: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+export function refreshScheduledProviderCatalog(
+  providerIds: ReadonlySet<string>,
+  maxAgeMs: number,
+): Promise<RefreshModelsResult> {
+  return refreshAllProviderModels(resolveCatalogCredential, { providerIds, maxAgeMs });
 }
 
 function refreshCatalogOnce(): Promise<CatalogRefresh> {

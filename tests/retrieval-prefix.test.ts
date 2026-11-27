@@ -36,6 +36,7 @@ afterEach(() => {
 const sessionId = '11111111-1111-4111-8111-111111111111';
 const retrievalName = 'mcp__leverframe-retrieval__read_source_range';
 const marker = 'retrieval_fixture_marker';
+const unreadLine = 'later_source_line';
 const search = { name: 'ToolSearch', description: 'Find a deferred tool', input_schema: {
   type: 'object', properties: { query: { type: 'string' } }, required: ['query'],
 } };
@@ -67,7 +68,7 @@ async function readLocalEvidence() {
   expect(home).toBe(process.env['HOME']);
   const workspace = mkdtempSync(join(home, 'retrieval-prefix-'));
   execFileSync('git', ['init', '--quiet', workspace]);
-  writeFileSync(join(workspace, 'fixture.ts'), marker);
+  writeFileSync(join(workspace, 'fixture.ts'), `${marker}\n${unreadLine}\n`);
   execFileSync('git', ['-C', workspace, 'add', 'fixture.ts']);
 
   const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
@@ -184,4 +185,42 @@ it.each(routes)('keeps retrieval out of tool definitions on a default $providerI
   const [request] = await gateway.requests();
   expect(JSON.stringify(request.tools)).toContain('ToolSearch');
   expect(JSON.stringify(request)).not.toMatch(/search_locations|read_source_range/);
+});
+
+it.each(routes)('replays the same $providerId prefix and bounded retrieval result through a fresh proxy on resume', async route => {
+  const original = await startFixture(route);
+  const evidence = await readLocalEvidence();
+  const tools = [search, evidence.tool];
+  const cachedText = { type: 'text', text: 'Read the entire fixture before editing.', cache_control: { type: 'ephemeral' } };
+  const originalMessage = { role: 'user', content: [cachedText] };
+  const discovery = toolTurn('ToolSearch', 'discover-1', { query: retrievalName }, [
+    { type: 'tool_reference', tool_name: retrievalName },
+  ]);
+  const storedRead = toolTurn(retrievalName, 'read-1', evidence.location, evidence.output);
+
+  await original.send([originalMessage], tools);
+  await original.send([originalMessage, ...discovery, ...storedRead], tools);
+  const resumed = await startFixture(route);
+  const previousText = { type: cachedText.type, text: cachedText.text };
+  const resumedHistory = [
+    { role: 'user', content: [previousText] },
+    ...discovery,
+    ...storedRead,
+    { role: 'user', content: [{ ...cachedText, text: 'Continue from the stored read.' }] },
+  ];
+
+  await resumed.send(resumedHistory, tools);
+
+  const requests = await resumed.requests();
+  expect(requests).toHaveLength(3);
+  const [, before, after] = requests;
+  const beforeHistory = before[route.historyField]!;
+  const afterHistory = after[route.historyField]!;
+  expect(JSON.stringify(afterHistory.slice(0, beforeHistory.length))).toBe(JSON.stringify(beforeHistory));
+  expect(afterHistory.slice(beforeHistory.length)).toEqual([expect.objectContaining({ role: 'user' })]);
+  expect(after.tools).toEqual(before.tools);
+  const readOutputs = afterHistory.filter(item => expect.objectContaining(route.toolOutputSelector).asymmetricMatch(item));
+  expect(readOutputs).toHaveLength(1);
+  expect(JSON.stringify(readOutputs[0])).toContain(marker);
+  expect(JSON.stringify(readOutputs[0])).not.toContain(unreadLine);
 });

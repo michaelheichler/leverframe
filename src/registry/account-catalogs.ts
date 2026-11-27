@@ -8,6 +8,7 @@ import { primaryRegistryAccountId } from './account-cache.js';
 export async function refreshAccountCatalogs(
   provider: RegistryProvider,
   discover: (account: RegistryAccount) => Promise<{ models: CachedModel[]; oauthAccountId?: string }>,
+  scheduled = false,
 ): Promise<RefreshProviderResult> {
   const accountResults: NonNullable<RefreshProviderResult['accountResults']> = [];
   const liveModels = new Set<string>();
@@ -46,11 +47,13 @@ export async function refreshAccountCatalogs(
       accountResults.push({ accountId: account.id, ok: true });
     } catch (error) {
       const reason = error instanceof Error ? error.message : 'Account model discovery failed.';
-      updateRegistry(registry => {
-        const target = registry.providers.find(item => item.id === provider.id && item.enabled)?.accounts
-          ?.find(item => item.id === account.id && item.enabled && item.authRef === account.authRef && item.modelDiscoveryGeneration === generation);
-        if (target) target.modelDiscoveryError = reason;
-      });
+      if (!scheduled) {
+        updateRegistry(registry => {
+          const target = registry.providers.find(item => item.id === provider.id && item.enabled)?.accounts
+            ?.find(item => item.id === account.id && item.enabled && item.authRef === account.authRef && item.modelDiscoveryGeneration === generation);
+          if (target) target.modelDiscoveryError = reason;
+        });
+      }
       accountResults.push({ accountId: account.id, ok: false, reason });
     }
   }

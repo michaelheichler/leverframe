@@ -4,6 +4,7 @@ import { loadPreferences } from '../config.js';
 import { DEFAULT_SERVER_PORT } from '../constants.js';
 import {
   fetchFreshProviderCatalog,
+  refreshScheduledProviderCatalog,
   resolveLocalProviderApiKey,
   type FreshCatalogUnavailable,
 } from '../provider-catalog.js';
@@ -25,6 +26,8 @@ import { routingPreflight } from '../routing-policy-identity.js';
 import type { RoutingConfig } from '../model-routing.js';
 import type { RefreshModelsResult } from '../registry/refresh-models.js';
 import { scanRoutingRecovery } from '../routing-bindings.js';
+import { accountModelsCache } from '../registry/account-cache.js';
+import { PROXY_CATALOG_REFRESH_INTERVAL_MS, scheduleCatalogRefresh } from './catalog-refresh.js';
 
 export interface LoadedHttpProxyRoutes extends HttpProxyRouteResult {
   favoriteCount: number;
@@ -108,6 +111,26 @@ export function reportSkippedHttpProxyFavorites(loaded: LoadedHttpProxyRoutes): 
   }
 }
 
+function reportScheduledCatalogRefresh(result: RefreshModelsResult | null, providerIds: ReadonlySet<string>): void {
+  if (result?.refreshed.length === 0) return;
+  const providerResults = result?.refreshed ?? [];
+  const updated = providerResults.filter(entry => entry.ok && !entry.skipped && entry.modelSource === 'live').length;
+  const accountFailures = providerResults.flatMap(entry => entry.accountResults ?? []).filter(entry => !entry.ok).length;
+  const now = Date.now();
+  const timestamps = loadRegistry().providers.filter(provider => providerIds.has(provider.id))
+    .flatMap(provider => [
+      provider.modelsCache?.fetchedAt,
+      ...(provider.accounts ?? []).filter(account => account.enabled)
+        .map(account => accountModelsCache(provider, account)?.fetchedAt),
+    ])
+    .map(timestamp => Date.parse(timestamp ?? ''))
+    .filter(timestamp => Number.isFinite(timestamp) && timestamp <= now);
+  const oldestAge = timestamps.length > 0 ? Math.floor((now - Math.min(...timestamps)) / 60_000) : undefined;
+  const ageLabel = oldestAge === undefined ? 'cache age unavailable' : `oldest cached catalog ${oldestAge} min`;
+  const outcome = result === null ? 'request failed' : `${updated}/${providerResults.length} updated, ${accountFailures} account failures`;
+  console.error(`[leverframe catalog] ${outcome}, ${ageLabel}`);
+}
+
 export async function startConfiguredHttpProxy(
   port: number,
   debug = false,
@@ -173,6 +196,18 @@ export async function startConfiguredHttpProxy(
     handle.caCertPath,
     process.env['NODE_EXTRA_CA_CERTS'],
   );
+  const providerIds = new Set(loaded.routes.flatMap(route => route.providerId ? [route.providerId] : []));
+  if (providerIds.size > 0) {
+    const stopRefresh = scheduleCatalogRefresh(
+      () => refreshScheduledProviderCatalog(providerIds, PROXY_CATALOG_REFRESH_INTERVAL_MS),
+      result => reportScheduledCatalogRefresh(result, providerIds),
+    );
+    const close = handle.close;
+    handle.close = async () => {
+      stopRefresh();
+      await close();
+    };
+  }
   reportStartupStage('proxy listener and certificates');
   return { handle, loaded };
 }

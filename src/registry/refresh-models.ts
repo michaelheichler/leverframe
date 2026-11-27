@@ -35,6 +35,7 @@ import {
 import { COPILOT_API_BASE_URL, fetchCopilotModels } from '../copilot/backend.js';
 import { refreshAntigravityProviderModels } from '../antigravity/refresh-models.js';
 import { refreshConfiguredAccounts } from './account-discovery.js';
+import { accountModelsCache } from './account-cache.js';
 
 export interface RefreshProviderResult {
   id: string;
@@ -53,6 +54,11 @@ export interface RefreshProviderResult {
 
 export interface RefreshModelsResult {
   refreshed: RefreshProviderResult[];
+}
+
+interface ScheduledModelRefresh {
+  providerIds: ReadonlySet<string>;
+  maxAgeMs: number;
 }
 
 type OAuthModelRefreshResult = {
@@ -368,7 +374,12 @@ async function discoverApiProviderModels(provider: RegistryProvider, apiKey: str
   return { models: fetched.models, baseUrl: fetched.baseUrl, modelSource };
 }
 
-async function refreshProviderModelsInner(providerId: string, apiKey: string | null, registry = loadRegistry()): Promise<RefreshProviderResult> {
+async function refreshProviderModelsInner(
+  providerId: string,
+  apiKey: string | null,
+  registry: ProviderRegistry,
+  scheduled: boolean,
+): Promise<RefreshProviderResult> {
   const provider = registry.providers.find(p => p.id === providerId);
   if (!provider) return { id: providerId, name: providerId, ok: false, reason: 'Provider not found.' };
   if (resolveModelSource(provider) === 'manual-only') {
@@ -380,9 +391,24 @@ async function refreshProviderModelsInner(providerId: string, apiKey: string | n
       && ['github-copilot', OPENAI_CHATGPT_PLAN_PROVIDER_ID].includes(provider.templateId ?? provider.id);
     const result = await (oauth ? discoverOAuthProviderModels(provider, apiKey) : discoverApiProviderModels(provider, apiKey));
     if (!('models' in result)) return result;
+    if (scheduled && result.modelSource !== 'live') {
+      return { ...skipWithCachedModels(provider, 'Scheduled discovery did not return live models.'), modelSource: 'cache' };
+    }
     const platform = pricingPlatformForProvider(provider.templateId, provider.id);
     const models = enrichModelsWithPricing(result.models, buildPricingIndex(loadPricingCache()), platform);
-    updateRegistry(current => { updateProviderCache(current, providerId, models, result.baseUrl, result.skippedModels); });
+    const published = updateRegistry(current => {
+      if (scheduled) {
+        const currentProvider = current.providers.find(item => item.id === providerId && item.enabled);
+        if (!currentProvider || currentProvider.authRef !== provider.authRef
+          || currentProvider.modelsCache?.fetchedAt !== provider.modelsCache?.fetchedAt
+          || JSON.stringify(currentProvider.api) !== JSON.stringify(provider.api)) return false;
+      }
+      updateProviderCache(current, providerId, models, result.baseUrl, result.skippedModels);
+      return true;
+    });
+    if (!published) {
+      return { ...skipWithCachedModels(provider, 'The provider changed during scheduled discovery.'), modelSource: 'cache' };
+    }
     enrichPricingAsync();
     return {
       id: provider.id, name: provider.name, ok: true, modelSource: result.modelSource, modelCount: models.length,
@@ -399,6 +425,7 @@ export async function refreshProviderModels(
   providerId: string,
   apiKey: string | null,
   registry = loadRegistry(),
+  scheduled = false,
 ): Promise<RefreshProviderResult> {
   try {
     const configured = registry.providers.find(entry => entry.id === providerId);
@@ -408,11 +435,11 @@ export async function refreshProviderModels(
     }
     if (configured && ((configured.accounts?.length ?? 0) > 1 || configured.accounts?.some(account => account.name || account.tag))) {
       return await refreshConfiguredAccounts(configured, (source, key) => source.authType === 'oauth'
-        ? discoverOAuthProviderModels(source, key) : discoverApiProviderModels(source, key));
+        ? discoverOAuthProviderModels(source, key) : discoverApiProviderModels(source, key), scheduled);
     }
     let result = providerId === 'antigravity'
       ? await refreshAntigravityProviderModels(registry.providers.find(entry => entry.id === providerId))
-      : await refreshProviderModelsInner(providerId, apiKey, registry);
+      : await refreshProviderModelsInner(providerId, apiKey, registry, scheduled);
     const provider = registry.providers.find(entry => entry.id === providerId);
     if (
       provider?.templateId === 'github-copilot'
@@ -427,31 +454,40 @@ export async function refreshProviderModels(
         failureKind: kind,
         failureReason,
       };
-      recordCopilotDiscoveryError(
-        providerId,
-        kind,
-        failureReason,
-        provider.refreshedAt,
-      );
+      if (!scheduled) recordCopilotDiscoveryError(providerId, kind, failureReason, provider.refreshedAt);
     }
     return result;
   } finally {
-    await reconcilePendingCredentialDeletes();
+    if (!scheduled) await reconcilePendingCredentialDeletes();
   }
+}
+
+function scheduledProviderDue(provider: RegistryProvider, schedule: ScheduledModelRefresh, now: number): boolean {
+  if (!schedule.providerIds.has(provider.id)) return false;
+  const accountCaches = (provider.accounts ?? []).filter(account => account.enabled)
+    .map(account => accountModelsCache(provider, account));
+  const caches = accountCaches.length > 0 ? accountCaches : [provider.modelsCache];
+  return caches.some(cache => {
+    const fetchedAt = Date.parse(cache?.fetchedAt ?? '');
+    return !Number.isFinite(fetchedAt) || fetchedAt > now || now - fetchedAt >= schedule.maxAgeMs;
+  });
 }
 
 export async function refreshAllProviderModels(
   resolveKey: (provider: RegistryProvider) => Promise<string | null>,
+  schedule?: ScheduledModelRefresh,
 ): Promise<RefreshModelsResult> {
   const registry = loadRegistry();
-  const enabledProviders = registry.providers.filter(p => p.enabled && !isRetiredOpenAiProvider(p));
+  const now = Date.now();
+  const enabledProviders = registry.providers.filter(provider => provider.enabled && !isRetiredOpenAiProvider(provider)
+    && (!schedule || scheduledProviderDue(provider, schedule, now)));
   const refreshed: RefreshProviderResult[] = [];
   const pending = enabledProviders.entries();
   const concurrency = Math.min(3, enabledProviders.length);
   const workers = await Promise.allSettled(Array.from({ length: concurrency }, async () => {
     for (const [index, provider] of pending) {
       const key = await resolveRefreshCredential(provider, resolveKey);
-      refreshed[index] = await refreshProviderModels(provider.id, key, registry);
+      refreshed[index] = await refreshProviderModels(provider.id, key, registry, schedule !== undefined);
     }
   }));
   const failure = workers.find(result => result.status === 'rejected');

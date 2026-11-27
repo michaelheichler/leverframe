@@ -36,6 +36,7 @@ const CAPABILITY_NAMES: Record<string, string> = {
   '10d': 'agent-row-display',
   '11': 'session-restore',
   '12': 'context-mode-picker',
+  '13': 'explicit-provider-effort',
 };
 
 export class ClaudeIntegrationCompatibilityError extends Error {

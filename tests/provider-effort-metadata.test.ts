@@ -12,16 +12,15 @@ const anthropic = '@ai-sdk/anthropic';
 const publicEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 const publicOpenAi = { providerId: 'openai', apiBaseUrl: 'https://api.openai.com/v1' };
 
-it.each(['gpt-6.2-astra', 'gpt-6.2-sol'])('exposes documented public API efforts for %s without a catalog list', model => {
+it.each(['gpt-6.2-astra', 'gpt-6.2-sol'])('leaves effort controls unavailable for %s without a catalog list', model => {
   expect(getReasoningCapabilities(openai, model, publicOpenAi)).toMatchObject({
-    mode: 'controllable', levels: publicEfforts, defaultLevel: 'medium',
+    levels: [], defaultLevel: '',
   });
 });
 
-it.each(publicEfforts)('forwards the %s effort for canonical OpenAI without a catalog list', effort => {
-  expect(effortProviderOptions(openai, effort, 'gpt-6.2-astra', publicOpenAi)).toMatchObject({
-    openai: { reasoningEffort: effort },
-  });
+// Principle: Feed input, check the return value.
+it('omits a requested effort for canonical OpenAI without a catalog list', () => {
+  expect(effortProviderOptions(openai, 'xhigh', 'gpt-6.2-astra', publicOpenAi)).toBeUndefined();
 });
 
 it.each([
@@ -44,6 +43,7 @@ it('preserves an effort the ChatGPT Plan catalog reports', () => {
   })).toMatchObject({ openai: { reasoningEffort: 'ultra' } });
 });
 
+// Principle: Mock those, and only at the outermost edge of your code.
 it('sends the effort selected in Claude Code to canonical OpenAI Responses', async () => {
   const modelId = 'gpt-6.2-sol';
   const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () =>
@@ -55,7 +55,7 @@ it('sends the effort selected in Claude Code to canonical OpenAI Responses', asy
   const params = translateRequest({
     model: modelId, output_config: { effort: 'xhigh' },
     messages: [{ role: 'user', content: 'Inspect the report.' }],
-  }, openai, { reasoningMetadata: publicOpenAi });
+  }, openai, { reasoningMetadata: { ...publicOpenAi, supportedReasoningEfforts: publicEfforts } });
 
   await streamText({
     model, messages: params.messages, providerOptions: params.providerOptions as SharedV4ProviderOptions,
@@ -113,16 +113,16 @@ it('omits Anthropic effort when the catalog explicitly lists no supported levels
   })).toBeUndefined();
 });
 
-it('forwards a supported effort without metadata for the Opus 5 alias', () => {
-  expect(effortProviderOptions(anthropic, 'medium', 'claude-opus-5')).toMatchObject({
-    anthropic: { effort: 'medium' },
-  });
+// Principle: Feed input, check the return value.
+it('omits a requested effort for the Opus 5 alias without a catalog list', () => {
+  expect(effortProviderOptions(anthropic, 'medium', 'claude-opus-5')).toBeUndefined();
 });
 
-it('uses high when older Opus 4.6 receives an inherited xhigh effort', () => {
-  expect(effortProviderOptions(anthropic, 'xhigh', 'claude-opus-4-6')).toMatchObject({
-    anthropic: { effort: 'high' },
-  });
+// Principle: Feed input, check the return value.
+it('does not substitute a different Anthropic effort for an unlisted value', () => {
+  expect(effortProviderOptions(anthropic, 'xhigh', 'claude-opus-4-6', {
+    supportedReasoningEfforts: ['low', 'high', 'max'],
+  })).toBeUndefined();
 });
 
 it('sends the reported xhigh effort in the Anthropic Messages request', async () => {

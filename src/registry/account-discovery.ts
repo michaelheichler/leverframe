@@ -6,6 +6,7 @@ import type { CachedModel, RegistryProvider } from './types.js';
 export function refreshConfiguredAccounts(
   provider: RegistryProvider,
   discover: (source: RegistryProvider, key: string | null) => Promise<{ models?: CachedModel[]; modelSource?: string; reason?: string }>,
+  scheduled = false,
 ) {
   return refreshAccountCatalogs(provider, async account => {
     const auth = await resolveProviderAccountAuth(provider.id, account);
@@ -21,5 +22,5 @@ export function refreshConfiguredAccounts(
     const result = await discover({ ...provider, authRef: account.authRef, modelsCache: account.modelsCache }, auth.apiKey);
     if (!result.models || result.modelSource !== 'live') throw new Error(result.reason ?? 'Fresh account discovery did not return a live catalog.');
     return { models: result.models, ...(auth.accountId ? { oauthAccountId: auth.accountId } : {}) };
-  });
+  }, scheduled);
 }

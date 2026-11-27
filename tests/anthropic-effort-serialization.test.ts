@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { effortProviderOptions } from '../src/reasoning-capability-detection.js';
 
 describe('Anthropic effort serialization', () => {
+  // Principle: Use a parameterized test for several inputs.
   it.each(['low', 'medium', 'high', 'max'])('sends selected %s effort through the installed provider', async effort => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
       id: 'msg_fixture', type: 'message', role: 'assistant', model: 'claude-opus-4-6',
@@ -14,7 +15,9 @@ describe('Anthropic effort serialization', () => {
     await model.doGenerate({
       prompt: [{ role: 'user', content: [{ type: 'text', text: 'fixture prompt' }] }],
       maxOutputTokens: 128,
-      providerOptions: effortProviderOptions('@ai-sdk/anthropic', effort, 'claude-opus-4-6') as SharedV4ProviderOptions,
+      providerOptions: effortProviderOptions('@ai-sdk/anthropic', effort, 'claude-opus-4-6', {
+        supportedReasoningEfforts: ['low', 'medium', 'high', 'max'],
+      }) as SharedV4ProviderOptions,
     });
     expect(fetch).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String(fetch.mock.calls[0]![1]?.body));

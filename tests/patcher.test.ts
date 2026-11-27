@@ -13,9 +13,10 @@ import type { LocalProvider } from '../src/types.js';
 import { applySelectBadge } from '../src/patch-select-badge.js';
 
 describe('projectNativeEffort', () => {
-  it('accepts a full native-plus ladder and pins the default to high', () => {
+  // Principle: Feed input, check the return value.
+  it('keeps the reported default for a representable native ladder', () => {
     expect(projectNativeEffort({ levels: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'low' }))
-      .toEqual({ levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'high' });
+      .toEqual({ levels: ['low', 'medium', 'high', 'xhigh', 'max'], defaultLevel: 'low' });
   });
 
   it('rejects a ladder missing the low/medium/high base', () => {
@@ -122,7 +123,8 @@ describe('buildDesiredPatchConfig', () => {
     );
   }
 
-  it('wires the projected effort ladder end to end for a favorited GPT-5.6 model', () => {
+  // Principle: Feed input, check the return value.
+  it('retains provider confirmation for a favorited model without a declared effort default', () => {
     writeInputs({
       id: 'gpt-5.6-sol',
       upstreamModelId: 'gpt-5.6-sol',
@@ -130,15 +132,13 @@ describe('buildDesiredPatchConfig', () => {
       contextWindow: 272_000,
       modelFormat: 'openai',
       reasoning: true,
-      supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
-      defaultReasoningEffort: 'high',
+      supportedReasoningEfforts: ['low', 'high', 'max'],
     });
 
     const desired = buildDesiredPatchConfig();
 
     expect(desired.config['leverframe:openai-oauth:gpt-5.6-sol']?.effort).toEqual({
-      levels: ['low', 'medium', 'high', 'xhigh'],
-      defaultLevel: 'high',
+      levels: ['low', 'high', 'max'],
     });
   });
 

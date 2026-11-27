@@ -7,7 +7,10 @@ import { PRICING_API_URL } from '../src/registry/pricing.js';
 import { refreshAllProviderModels } from '../src/registry/refresh-models.js';
 import type { RegistryProvider } from '../src/registry/types.js';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function provider(id: string): RegistryProvider {
   return {
@@ -72,4 +75,39 @@ it('refreshes independent provider catalogs with bounded concurrency and keeps r
   expect(loadRegistry().providers.map(entry => entry.modelsCache?.models[0]?.id)).toEqual([
     'fixture-one-model', undefined, 'fixture-three-model', 'fixture-four-model',
   ]);
+});
+
+// Principle: Act, then check the state of the system under test or its collaborators through the public API.
+it('preserves the previously verified account catalog and its eligibility when a scheduled refresh fails', async () => {
+  const fixture = provider('fixture-account-refresh');
+  const modelsCache = {
+    fetchedAt: '2001-01-01T00:00:00.000Z',
+    models: [{ id: 'fixture-model', upstreamModelId: 'fixture-model', name: 'Fixture model',
+      modelFormat: 'openai' as const, supportedReasoningEfforts: ['low'] }],
+  };
+  const authRef = 'env:LEVERFRAME_TEST_ACCOUNT_REFRESH';
+  vi.stubEnv('LEVERFRAME_TEST_ACCOUNT_REFRESH', 'fixture-account-key');
+  expect(getProvidersPath()).toBe(join(process.env.LEVERFRAME_TEST_HOME!, 'providers.json'));
+  saveRegistry({
+    schemaVersion: 1,
+    providers: [{
+      ...fixture, authRef, modelsCache,
+      accounts: [{ id: 'selected', name: 'Fixture account', enabled: true, authRef, modelsCache }],
+    }],
+  });
+  const fetch = vi.fn(async () => new Response(null, { status: 503 }));
+  vi.stubGlobal('fetch', fetch);
+
+  const { refreshed } = await refreshAllProviderModels(async () => 'fixture-account-key', {
+    providerIds: new Set([fixture.id]), maxAgeMs: 60_000,
+  });
+
+  expect(fetch.mock.calls).toEqual([[
+    'https://api.openai.com/v1/models',
+    expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer fixture-account-key' }) }),
+  ]]);
+  expect(refreshed).toMatchObject([{ id: fixture.id, ok: false }]);
+  const account = loadRegistry().providers[0]?.accounts?.[0];
+  expect(account?.modelsCache).toEqual(modelsCache);
+  expect(account).not.toHaveProperty('modelDiscoveryError');
 });

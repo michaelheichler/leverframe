@@ -8,7 +8,8 @@ import { generateAnthropicResponse } from '../src/sdk-non-streaming-response.js'
 
 afterEach(() => vi.restoreAllMocks());
 
-it('sends low effort and a stable fallback session on the Go Chat Completions wire', async () => {
+// Principle: Mock those, and only at the outermost edge of your code.
+it('sends the explicitly requested low effort and a stable fallback session on the Go Chat Completions wire', async () => {
   const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
     id: 'chatcmpl_test', created: 1, model: 'deepseek-v4.1-flash', object: 'chat.completion',
     choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } }],
@@ -19,8 +20,9 @@ it('sends low effort and a stable fallback session on the Go Chat Completions wi
     providerId: 'opencode-go', baseURL: 'https://opencode.ai/zen/go/v1',
   });
   const params = translateRequest({ model: 'deepseek-v4.1-flash', system: 'You are Claude Code.',
+    output_config: { effort: 'low' },
     messages: [{ role: 'user', content: 'Reply OK' }] }, '@ai-sdk/openai-compatible', {
-    defaultEffort: 'low', reasoningMetadata: { providerId: 'opencode-go',
+    reasoningMetadata: { providerId: 'opencode-go',
       reasoning: true, supportedReasoningEfforts: ['low', 'high', 'max'] },
   });
   await generateAnthropicResponse(model, params, 'deepseek-v4.1-flash');

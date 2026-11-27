@@ -9,9 +9,9 @@ import {
 import { reportedContextWindow } from './context-window.js';
 import { isOpenCodeGoCompatibleEndpoint } from './compatible-cache-usage.js';
 import { sendJson } from './http-utils.js';
-import { createLanguageModel, isOpenAiOAuth, maxToolsForNpm } from './provider-factory.js';
+import { createLanguageModel, effortProviderOptions, isOpenAiOAuth, maxToolsForNpm } from './provider-factory.js';
 import {
-  revalidateUpstreamUrl
+  revalidateUpstreamUrl, type ProxyRoute
 } from './proxy-request.js';
 import {
   anthropicError,
@@ -21,12 +21,13 @@ import {
 import { isTransientSdkStreamFailure } from './proxy-retry.js';
 import { autoReplayMaxRetries } from './request-lifecycle.js';
 import {
+  anthropicEffortFromRequest,
   extractClaudeSessionId,
   generateAnthropicResponse,
   translateRequest as sdkTranslateRequest,
   sdkTranslationErrorSignature,
   streamAnthropicResponse,
-  type AnthropicRequest
+  type AnthropicRequest, type SdkCallParams
 } from './sdk-adapter.js';
 import { createSseHeartbeat, DELAY_FIRST_HEARTBEAT } from './sse-heartbeat.js';
 import { supportsSelectorSdkTransport } from './routing-selector-attempt.js';
@@ -48,6 +49,10 @@ import {
 
 
 import type { ProxyMessageContext } from './proxy-message-context.js';
+import { loadRegistry } from './registry/io.js';
+import { accountModelsCache } from './registry/account-cache.js';
+import { normalizeGoogleModelId } from './registry/google-model-id.js';
+import type { CachedModel, RegistryAccount } from './registry/types.js';
 import { routingSdkUsage } from './routing-inference-log.js';
 import type { AnthropicUsageTrace } from './sdk-adapter.js';
 
@@ -98,6 +103,14 @@ export async function handleProxySdk(state: ProxyMessageContext): Promise<void> 
     const prepared=prepareProxySdk(state, openAiOAuth);
     await executeProxySdk(state, prepared, openAiOAuth, translationLifecycle);
   } catch(err) {
+    if (err instanceof UnsupportedProxyEffort && !res.headersSent) {
+      state.requestExecution.fail(err);
+      state.tracking.fail(undefined);
+      translationLifecycle?.fail(err.name);
+      applyProxyExecutionHeaders(res, state.tracking);
+      anthropicError(res, 400, err.message);
+      return;
+    }
     if (state.routingAttempt && err instanceof RoutingSdkRejected
       && routingSdkPrecommit(state.res, state.requestExecution.getSnapshot(), state.requestExecution.abortSignal)) throw err;
     const failure = state.routingAttempt && routingSdkFailure(err, state.res, state.requestExecution.getSnapshot(),
@@ -107,44 +120,86 @@ export async function handleProxySdk(state: ProxyMessageContext): Promise<void> 
   }
 }
 
-function prepareProxySdk(state: ProxyMessageContext, openAiOAuth: boolean) {
-  const { req, route, anthropicBody, clientModelId, clientWantsStream, context }=state;
-  const { plog }=context;
-  const claudeSessionIdHeader=Array.isArray(req.headers['x-claude-code-session-id'])
-    ? req.headers['x-claude-code-session-id'][0]
-    :req.headers['x-claude-code-session-id'];
-  const claudeSessionId=extractClaudeSessionId(anthropicBody, claudeSessionIdHeader);
+class UnsupportedProxyEffort extends Error {
+  constructor() {
+    super('The selected model account does not support the requested effort.');
+    this.name = 'UnsupportedProxyEffort';
+  }
+}
 
-  const sdkRequestBody: AnthropicRequest={ ...anthropicBody, model: clientModelId, messages: anthropicBody.messages??[] };
+function cachedModelServesRoute(model: CachedModel, realModelId: string, providerNpm?: string): boolean {
+  const npm = model.npm ?? providerNpm;
+  return [model.id, model.upstreamModelId].some(id => normalizeGoogleModelId(id, npm).id === realModelId);
+}
+
+function currentAccountEffort(route: ProxyRoute, account?: RegistryAccount): ProxyRoute {
+  if (!route.providerId) return route;
+  const provider = loadRegistry().providers.find(candidate => candidate.id === route.providerId && candidate.enabled);
+  if (!provider) return route;
+  account ??= provider.accounts?.find(candidate => candidate.enabled
+    && (route.accountId ? candidate.id === route.accountId : candidate.authRef === provider.authRef));
+  const cache = account ? accountModelsCache(provider, account) : provider.modelsCache;
+  if (!cache) return route;
+  const model = cache.models.find(candidate => cachedModelServesRoute(candidate, route.realModelId, provider.api.npm));
+  return { ...route,
+    reasoning: model?.reasoning,
+    supportedReasoningEfforts: model?.supportedReasoningEfforts,
+    defaultReasoningEffort: model?.defaultReasoningEffort,
+    supportsReasoningToggle: model?.supportsReasoningToggle,
+    supportedParameters: model?.supportedParameters,
+  };
+}
+
+function prepareProxySdk(state: ProxyMessageContext, openAiOAuth: boolean) {
+  const { req, route, anthropicBody, clientModelId } = state;
+  const claudeSessionIdHeader = Array.isArray(req.headers['x-claude-code-session-id'])
+    ? req.headers['x-claude-code-session-id'][0] : req.headers['x-claude-code-session-id'];
+  const claudeSessionId = extractClaudeSessionId(anthropicBody, claudeSessionIdHeader);
+  const sdkRequestBody: AnthropicRequest = { ...anthropicBody, model: clientModelId, messages: anthropicBody.messages ?? [] };
+  return {
+    claudeSessionId,
+    params: (account?: RegistryAccount) =>
+      translateProxySdk(state, sdkRequestBody, openAiOAuth, claudeSessionId, currentAccountEffort(route, account)),
+  };
+}
+
+function translateProxySdk(state: ProxyMessageContext, sdkRequestBody: AnthropicRequest, openAiOAuth: boolean,
+  claudeSessionId: string | undefined, route: ProxyRoute): SdkCallParams {
+  const { anthropicBody, clientWantsStream, context: { plog } } = state;
+  const reasoningMetadata = {
+    providerId: route.providerId,
+    templateId: route.templateId,
+    apiBaseUrl: route.baseURL,
+    supportedParameters: route.supportedParameters,
+    reasoning: route.reasoning,
+    supportsTemperature: route.supportsTemperature,
+    supportedReasoningEfforts: route.supportedReasoningEfforts,
+    defaultReasoningEffort: route.defaultReasoningEffort,
+    supportsReasoningSummaries: route.supportsReasoningSummaries,
+    supportsReasoningSummaryParameter: route.supportsReasoningSummaryParameter,
+    supportsParallelToolCalls: route.supportsParallelToolCalls,
+    supportsReasoningToggle: route.supportsReasoningToggle,
+    supportsPromptCacheBreakpoints: route.supportsPromptCacheBreakpoints,
+    interleavedReasoningField: route.interleavedReasoningField,
+    upstreamModelId: route.realModelId,
+  };
+  const effort = anthropicEffortFromRequest(sdkRequestBody);
+  if (effort && !effortProviderOptions(route.npm!, effort, route.realModelId, reasoningMetadata)) {
+    throw new UnsupportedProxyEffort();
+  }
   const params=sdkTranslateRequest(sdkRequestBody, route.npm!, {
     defaultEffort: state.routingBound ? undefined : route.defaultReasoningEffort,
     openAiOAuth,
     claudeSessionId,
     maxTools: maxToolsForNpm(route.npm),
-    reasoningMetadata: {
-      providerId: route.providerId,
-      templateId: route.templateId,
-      apiBaseUrl: route.baseURL,
-      supportedParameters: route.supportedParameters,
-      reasoning: route.reasoning,
-      supportsTemperature: route.supportsTemperature,
-      supportedReasoningEfforts: route.supportedReasoningEfforts,
-      defaultReasoningEffort: route.defaultReasoningEffort,
-      supportsReasoningSummaries: route.supportsReasoningSummaries,
-      supportsReasoningSummaryParameter: route.supportsReasoningSummaryParameter,
-      supportsParallelToolCalls: route.supportsParallelToolCalls,
-      supportsReasoningToggle: route.supportsReasoningToggle,
-      supportsPromptCacheBreakpoints: route.supportsPromptCacheBreakpoints,
-      interleavedReasoningField: route.interleavedReasoningField,
-      upstreamModelId: route.realModelId,
-    },
+    reasoningMetadata,
   });
   if (state.selectorAttemptFetch || state.routingAttempt) params.maxRetries = 0;
   plog(() =>
     `sdk: npm=${route.npm} model=${route.realModelId}, stream=${clientWantsStream}, `+
     `tools=${anthropicBody.tools?.length??0}, msgs=${params.messages.length}`,
   );
-  return { claudeSessionId, params };
+  return params;
 }
 
 type PreparedProxySdk=ReturnType<typeof prepareProxySdk>;
@@ -153,13 +208,13 @@ async function executeProxySdk(state: ProxyMessageContext, prepared: PreparedPro
   const { res, route, anthropicBody, clientModelId, clientWantsStream, clientAbort, requestExecution,
     tracking, providerId, credentialRouteKey, credential, pooledSdk, context }=state;
   const { providerRuntimeCache }=context;
-  const { claudeSessionId, params }=prepared;
+  const { claudeSessionId }=prepared;
   if (state.selectorAttemptFetch && !supportsSelectorSdkTransport(route.npm, providerId)) {
     throw new Error('Selector transport cannot enforce its attempt limit.');
   }
   if(pooledSdk) {
     await dispatchSdkPool({
-      res, route, params, cache: providerRuntimeCache, sessionId: claudeSessionId,
+      res, route, params: prepared.params, cache: providerRuntimeCache, sessionId: claudeSessionId,
       selectorAttemptFetch: state.selectorAttemptFetch,
       deferRoutingFailure: state.routingAttempt,
       eligibleAccount: state.eligibleAccount,
@@ -173,6 +228,7 @@ async function executeProxySdk(state: ProxyMessageContext, prepared: PreparedPro
     });
     return;
   }
+  const params = prepared.params();
   const createModel = (handleCredential: NonNullable<typeof credential>) => createLanguageModel({
       npm: route.npm!,
       modelId: route.realModelId,
@@ -191,13 +247,13 @@ async function executeProxySdk(state: ProxyMessageContext, prepared: PreparedPro
     : await providerRuntimeCache.getHandle(credentialRouteKey, credential!, createModel);
   translationLifecycle?.dispatched();
   if(clientWantsStream) {
-    await streamProxySdk(state, prepared, model, translationLifecycle);
+    await streamProxySdk(state, params, model, translationLifecycle);
   } else {
-    await generateProxySdk(state, prepared, model, openAiOAuth, translationLifecycle);
+    await generateProxySdk(state, params, model, openAiOAuth, translationLifecycle);
   }
 }
 
-async function streamProxySdk(state: ProxyMessageContext, prepared: PreparedProxySdk, model: LanguageModel, translationLifecycle: ProxyTranslationLifecycle): Promise<void> {
+async function streamProxySdk(state: ProxyMessageContext, params: SdkCallParams, model: LanguageModel, translationLifecycle: ProxyTranslationLifecycle): Promise<void> {
   const { res, clientAbort, requestExecution, tracking }=state;
   const writeStreamChunk=(chunk: string) => {
     requestExecution.markOutputEmitted();
@@ -229,7 +285,7 @@ async function streamProxySdk(state: ProxyMessageContext, prepared: PreparedProx
   clientAbort.signal.addEventListener('abort', clearHeartbeat, { once: true });
   if (!state.routingAttempt) heartbeat.arm();
   try {
-    await streamProxySdkWithReplay(state, prepared, model, translationLifecycle, writeStreamChunk);
+    await streamProxySdkWithReplay(state, params, model, translationLifecycle, writeStreamChunk);
     translationLifecycle?.complete();
     requestExecution.markStreamActivity();
     requestExecution.complete();
@@ -241,10 +297,9 @@ async function streamProxySdk(state: ProxyMessageContext, prepared: PreparedProx
   }
 }
 
-async function streamProxySdkWithReplay(state: ProxyMessageContext, prepared: PreparedProxySdk, model: LanguageModel, translationLifecycle: ProxyTranslationLifecycle, writeStreamChunk: (chunk: string) => void): Promise<void> {
+async function streamProxySdkWithReplay(state: ProxyMessageContext, params: SdkCallParams, model: LanguageModel, translationLifecycle: ProxyTranslationLifecycle, writeStreamChunk: (chunk: string) => void): Promise<void> {
   const { route, anthropicBody, clientModelId, clientAbort, requestExecution, tracking, context }=state;
   const { plog }=context;
-  const { params }=prepared;
   const maxRetries=state.selectorAttemptFetch || state.routingAttempt ? 0 : autoReplayMaxRetries();
   let retryCount=0;
   while(true) {
@@ -281,10 +336,9 @@ async function streamProxySdkWithReplay(state: ProxyMessageContext, prepared: Pr
   }
 }
 
-async function generateProxySdk(state: ProxyMessageContext, prepared: PreparedProxySdk, model: LanguageModel, openAiOAuth: boolean, translationLifecycle: ProxyTranslationLifecycle): Promise<void> {
+async function generateProxySdk(state: ProxyMessageContext, params: SdkCallParams, model: LanguageModel, openAiOAuth: boolean, translationLifecycle: ProxyTranslationLifecycle): Promise<void> {
   const { res, route, clientModelId, clientAbort, requestExecution, tracking, context }=state;
   const { plog }=context;
-  const { params }=prepared;
 
   const anthropicResponse=await generateAnthropicResponse(model, params, clientModelId, {
     forceStream: openAiOAuth,

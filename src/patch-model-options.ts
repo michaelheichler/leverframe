@@ -13,7 +13,7 @@ export function projectNativeEffort(effort: PatchScriptEffort | undefined): Patc
   if (!BASE_EFFORT_LEVELS.every(level => declared.has(level))) return undefined;
   const levels = NATIVE_EFFORT_LEVELS.filter(level => declared.has(level));
   if (!levels.some(level => level === effort.defaultLevel)) return undefined;
-  return { levels, defaultLevel: 'high' };
+  return { levels, defaultLevel: effort.defaultLevel };
 }
 
 export function shortDisplayName(display: string | undefined): string | undefined {
@@ -57,11 +57,13 @@ export function applyConfiguredModelPicker(source: string, options: {
     const badge = accountTag ? { badge: accountTag, badgeColor: '#ff9f43' }
       : canonicalId.startsWith(ANTHROPIC_API_IDENTITY_PREFIX) ? { badge: 'API' } : {};
     const description = options.displays[identity] || 'Custom model (' + canonicalId + ')';
+    const providerEffort = entry?.effort && !projectNativeEffort(entry.effort)
+      ? ' · Provider effort: ' + entry.effort.levels.join(', ') : '';
     return {
       ...badge,
       value: identity,
       label: isAlias ? aliasLabel(identity, shortDisplayName(display)) : display ?? canonicalId,
-      description: (isAlias ? description : display ? 'Model ID: ' + canonicalId : description) + capabilities,
+      description: (isAlias ? description : display ? 'Model ID: ' + canonicalId : description) + capabilities + providerEffort,
     };
   });
   const picker = applyModelPickerOptions(source, pickerOptions, !!options.routingModelId);

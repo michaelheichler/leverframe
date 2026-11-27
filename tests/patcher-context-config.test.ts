@@ -68,8 +68,11 @@ describe('buildPatchModelConfig', () => {
     });
     expect(unknownWindows).toEqual([]);
   });
+});
 
-  it('projects a GPT-5.6-shaped effort ladder onto the native picker with a high default', () => {
+describe('buildPatchModelConfig effort metadata', () => {
+  // Principle: Feed input, check the return value.
+  it('retains the provider default in an effort ladder offered to the native picker', () => {
     const { config } = buildPatchModelConfig(
       [{ providerId: 'openai-oauth', modelId: 'gpt-5.6-sol' }],
       [{ name: 'sol', providerId: 'openai-oauth', modelId: 'gpt-5.6-sol' }],
@@ -81,20 +84,21 @@ describe('buildPatchModelConfig', () => {
     );
     expect(config['leverframe:openai-oauth:gpt-5.6-sol']?.effort).toEqual({
       levels: ['low', 'medium', 'high', 'xhigh'],
-      defaultLevel: 'high',
+      defaultLevel: 'medium',
     });
   });
 
   it.each([
-    { name: 'an incomplete base (no low/medium)', levels: ['high', 'xhigh'], defaultLevel: 'high' },
-    { name: 'a default outside the native ladder', levels: ['none', 'low', 'medium', 'high'], defaultLevel: 'none' },
-  ])('silently omits client effort metadata for $name rather than throwing', ({ levels, defaultLevel }) => {
+    { name: 'a non-contiguous ladder', effort: { levels: ['low', 'high', 'max'], defaultLevel: 'high' } },
+    { name: 'a provider-specific default', effort: { levels: ['none', 'low', 'medium', 'high'], defaultLevel: 'none' } },
+    { name: 'a provider without a declared default', effort: { levels: ['low', 'high', 'max'] } },
+  ])('retains provider effort metadata for $name', ({ effort }) => {
     const { config } = buildPatchModelConfig(
       [{ providerId: 'openai', modelId: 'reasoning-model' }],
       [],
-      () => ({ contextWindow: 200_000, effort: { levels, defaultLevel } }),
+      () => ({ contextWindow: 200_000, effort }),
     );
-    expect(config['leverframe:openai:reasoning-model']).toEqual({ context: 200_000 });
+    expect(config['leverframe:openai:reasoning-model']).toEqual({ context: 200_000, effort });
   });
 });
 

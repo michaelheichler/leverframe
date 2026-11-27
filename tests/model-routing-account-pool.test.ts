@@ -57,6 +57,7 @@ function account(id: string, authRef: string, inputFeatures: boolean | RoutingMo
       fetchedAt: '2026-10-01T00:00:00.000Z',
       models: [{ id: ref.modelId, name: ref.modelId, upstreamModelId, modelFormat,
         reasoning: features.reasoning,
+        ...(features.reasoning && modelFormat === 'openai' ? { supportsReasoningToggle: true } : {}),
         outputTokenLimit: 100_000,
         ...(features.tools === undefined ? {} : { supportedParameters: features.tools ? ['tools'] : [] }),
         ...(features.images === undefined ? {} : { vision: features.images }),
@@ -163,14 +164,14 @@ afterEach(() => {
 });
 
 async function dispatchBoundAccountRequest(snapshotProvider: ReturnType<typeof poolProvider>, sessionId: string,
-  requirements?: RoutingRequirements, routeModelId = upstreamModelId, effort = 'low') {
+  requirements?: RoutingRequirements, routeModelId = upstreamModelId, effort: string | null = 'low') {
   expect(outerHome).toBeTruthy();
   assertIsolatedRoutingSession(sessionId);
   const upstream = await startLoopbackUpstream();
   const routedProvider = { ...snapshotProvider, api: { ...snapshotProvider.api, url: upstream.baseURL } };
   saveCurrentRegistry(routedProvider);
   const context = routingContext(routedProvider);
-  context.config = { ...context.config, categories: { implementation: { target: ref, effort } } };
+  context.config = { ...context.config, categories: { implementation: { target: ref, ...(effort ? { effort } : {}) } } };
   const bindingPath = routingBindingStatePath(sessionId);
   expect(inside(outerHome!, dirname(bindingPath))).toBe(true);
   const binding = await createRoutingBinding({ sessionId, launchId: `launch-${sessionId}`, role: 'specialist',
@@ -191,7 +192,7 @@ async function dispatchBoundAccountRequest(snapshotProvider: ReturnType<typeof p
     authType: 'api',
     reasoning: true,
     supportedParameters: ['tools'],
-    supportedReasoningEfforts: [effort],
+    ...(effort ? { supportedReasoningEfforts: [effort] } : {}),
   };
   const { proxyToken: _proxyToken, ...routing } = context;
   const proxy = await startHttpProxy({ routes: [route], routing, proxyAuthToken: context.proxyToken,
@@ -501,7 +502,7 @@ const requestRequirementCases: Array<{
 it.each(accountRequirementCases)('filters bound pool selection by $label', async ({ sessionId, alpha, beta, requirements }) => {
   const snapshotProvider = poolProvider(alpha, beta);
   saveCurrentRegistry(snapshotProvider);
-  const service = await dispatchBoundAccountRequest(snapshotProvider, sessionId, requirements);
+  const service = await dispatchBoundAccountRequest(snapshotProvider, sessionId, requirements, upstreamModelId, null);
 
   try {
     const request = sendBoundRequest(service.proxy, service.certificates.caCert, sessionId, service.binding.id, 'low');

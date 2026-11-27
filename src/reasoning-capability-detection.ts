@@ -1,6 +1,5 @@
 
 import { VERTEX_ANTHROPIC_NPM } from './constants.js';
-import { isCanonicalOpenAiBaseUrl } from './openai-endpoint-provenance.js';
 
 export type ReasoningMode = 'none' | 'internal-only' | 'controllable';
 export type ReasoningSource = 'provider-metadata' | 'provider-rule' | 'model-metadata' | 'none';
@@ -42,11 +41,7 @@ export interface ReasoningCapabilities {
   wireFormat?: ReasoningWireFormat;
 }
 
-const ANTHROPIC_EFFORT_LEVELS = ['low', 'medium', 'high'] as const;
-const ANTHROPIC_WIRE_EFFORT_LEVELS = new Set<string>([...ANTHROPIC_EFFORT_LEVELS, 'xhigh', 'max']);
-const OPENAI_GPT_62_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-const CLAUDE_XHIGH_MODELS = /^claude-(?:(?:opus|sonnet)-5(?:-5)?|(?:fable|mythos)-5(?:-[12])?|haiku-5-5|opus-4-[78]|mythos-preview)(?:-\d{8})?$/;
-const CLAUDE_MAX_MODELS = /^claude-(?:opus|sonnet)-4-6(?:-\d{8})?$/;
+const ANTHROPIC_WIRE_EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
 const EMPTY_REASONING: ReasoningCapabilities = {
   levels: [],
@@ -157,25 +152,12 @@ function metadataReasoningCapabilities(
   return EMPTY_REASONING;
 }
 
-function openAiReasoningCapabilities(npm: string, modelId: string, metadata?: ReasoningMetadata): ReasoningCapabilities {
-  const wireFormat = { kind: 'openai-reasoning-effort' } as const;
-  if (npm === '@ai-sdk/openai' && metadata?.providerId === 'openai'
-    && /^gpt-6\.2-(?:astra|sol)$/.test(modelId) && isCanonicalOpenAiBaseUrl(metadata.apiBaseUrl)
-    && metadata.reasoning !== false && metadata.supportedReasoningEfforts === undefined) {
-    return {
-      levels: [...OPENAI_GPT_62_EFFORT_LEVELS],
-      defaultLevel: defaultReportedReasoningLevel([...OPENAI_GPT_62_EFFORT_LEVELS], metadata.defaultReasoningEffort) || 'medium',
-      supportsSummaries: metadata.supportsReasoningSummaries === true,
-      mode: 'controllable',
-      source: 'provider-rule',
-      confidence: 'documented',
-      wireFormat,
-    };
-  }
-  return metadataReasoningCapabilities(metadata, wireFormat);
+function openAiReasoningCapabilities(metadata?: ReasoningMetadata): ReasoningCapabilities {
+  return metadataReasoningCapabilities(metadata, { kind: 'openai-reasoning-effort' });
 }
 
 function reportedEffort(metadata: ReasoningMetadata | undefined, effort: string): string | undefined {
+  if (metadata?.reasoning === false) return undefined;
   const levels = reportedReasoningLevels(metadata);
   return levels?.includes(effort) ? effort : undefined;
 }
@@ -192,36 +174,20 @@ function openAiCompatibleReasoningWireFormat(
   return undefined;
 }
 
-function anthropicReasoningCapabilities(npm: string, modelId: string, metadata?: ReasoningMetadata): ReasoningCapabilities {
+function anthropicReasoningCapabilities(modelId: string, metadata?: ReasoningMetadata): ReasoningCapabilities {
   if (metadata?.reasoning === false) return EMPTY_REASONING;
   const wireFormat = { kind: 'anthropic-thinking' } as const;
-  const reported = reportedReasoningLevels(metadata)?.filter(level => ANTHROPIC_WIRE_EFFORT_LEVELS.has(level));
-  const isClaude = isClaudeReasoningModel(modelId);
-  if (reported === undefined && !isClaude && metadata?.reasoning !== true) return EMPTY_REASONING;
-  const levels: string[] = reported ?? [...ANTHROPIC_EFFORT_LEVELS];
-  if (reported === undefined && npm === '@ai-sdk/anthropic'
-    && (metadata?.apiBaseUrl === undefined || /^https:\/\/api\.anthropic\.com(?:\/v1)?\/?$/.test(metadata.apiBaseUrl))) {
-    if (CLAUDE_XHIGH_MODELS.test(modelId)) levels.push('xhigh', 'max');
-    else if (CLAUDE_MAX_MODELS.test(modelId)) levels.push('max');
-  }
-  const documentedDefault = /^claude-(?:opus|haiku)-5-5(?:-\d{8})?$/.test(modelId) ? 'medium' : 'high';
+  const levels = (reportedReasoningLevels(metadata) ?? []).filter(level => ANTHROPIC_WIRE_EFFORT_LEVELS.has(level));
+  if (levels.length === 0 && metadata?.reasoning !== true) return EMPTY_REASONING;
   return {
     levels,
-    defaultLevel: defaultReportedReasoningLevel(levels, metadata?.defaultReasoningEffort)
-      || (isClaude && levels.includes(documentedDefault) ? documentedDefault : ''),
-    supportsSummaries: metadata?.supportsReasoningSummaries ?? isClaude,
-    mode: levels.length > 0 ? 'controllable' : metadata?.reasoning === true ? 'internal-only' : 'none',
-    source: reported !== undefined || !isClaude ? 'model-metadata' : 'provider-rule',
-    confidence: reported !== undefined || isClaude ? 'documented' : 'inferred',
+    defaultLevel: defaultReportedReasoningLevel(levels, metadata?.defaultReasoningEffort),
+    supportsSummaries: metadata?.supportsReasoningSummaries ?? isClaudeReasoningModel(modelId),
+    mode: levels.length > 0 ? 'controllable' : 'internal-only',
+    source: 'model-metadata',
+    confidence: 'documented',
     wireFormat,
   };
-}
-
-function mapCodexEffortToAnthropic(effort: string, levels: string[]): string | undefined {
-  if (levels.includes(effort)) return effort;
-  if ((effort === 'none' || effort === 'minimal') && levels.includes('low')) return 'low';
-  if (effort === 'xhigh' && levels.includes('high')) return 'high';
-  return undefined;
 }
 
 export function getReasoningCapabilities(
@@ -234,11 +200,11 @@ export function getReasoningCapabilities(
   }
 
   if (npm === '@ai-sdk/anthropic' || npm === VERTEX_ANTHROPIC_NPM) {
-    return anthropicReasoningCapabilities(npm, modelId, metadata);
+    return anthropicReasoningCapabilities(modelId, metadata);
   }
 
   if (npm === '@ai-sdk/openai' || npm === '@ai-sdk/azure') {
-    return openAiReasoningCapabilities(npm, modelId, metadata);
+    return openAiReasoningCapabilities(metadata);
   }
 
   if (npm === '@ai-sdk/google') {
@@ -293,7 +259,7 @@ export function effortProviderOptions(
   }
 
   if (npm === '@ai-sdk/openai' || npm === '@ai-sdk/azure') {
-    if (!openAiReasoningCapabilities(npm, modelId ?? '', metadata).levels.includes(effort)) return undefined;
+    if (!openAiReasoningCapabilities(metadata).levels.includes(effort)) return undefined;
     return {
       openai: {
         reasoningEffort: effort,
@@ -311,10 +277,9 @@ export function effortProviderOptions(
 
   if (npm === '@ai-sdk/anthropic' || npm === VERTEX_ANTHROPIC_NPM) {
     if (!modelId) return undefined;
-    const mapped = mapCodexEffortToAnthropic(effort, anthropicReasoningCapabilities(npm, modelId, metadata).levels);
-    if (!mapped) return undefined;
+    if (!anthropicReasoningCapabilities(modelId, metadata).levels.includes(effort)) return undefined;
     const thinking = isClaudeReasoningModel(modelId) ? { type: 'adaptive' } : undefined;
-    return { anthropic: { ...(thinking ? { thinking } : {}), effort: mapped } };
+    return { anthropic: { ...(thinking ? { thinking } : {}), effort } };
   }
 
   if (npm === '@ai-sdk/google') {

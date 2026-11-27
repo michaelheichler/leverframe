@@ -9,7 +9,6 @@ import { stripContextMarkers, stripOneMContextSuffix } from './context-model-id.
 import {
   PATCH_TRANSFORMS_VERSION,
   ROUTING_RECOVERY_ENTRY,
-  projectNativeEffort,
   type PatchScriptEffort,
   type PatchScriptModelConfig,
 } from './patch-transforms.js';
@@ -144,8 +143,8 @@ export function reasoningEffortForPatch(provider: RegistryProvider, model: Cache
   };
   const upstreamId = (model.upstreamModelId ?? model.id).replace(/\[1m\]$/i, '');
   const caps = getReasoningCapabilities(npm, upstreamId, metadata);
-  if (!caps.defaultLevel || caps.levels.length === 0) return undefined;
-  return { levels: [...caps.levels], defaultLevel: caps.defaultLevel };
+  if (caps.levels.length === 0) return undefined;
+  return { levels: [...caps.levels], ...(caps.defaultLevel ? { defaultLevel: caps.defaultLevel } : {}) };
 }
 
 function resolveContextForPatch(
@@ -209,8 +208,7 @@ export function buildPatchModelConfig(
     const display = meta?.displayName?.trim();
     if (display) entry.display = display;
     if (meta?.capabilities && meta.capabilities !== '[]') entry.capabilities = meta.capabilities;
-    const projectedEffort = projectNativeEffort(meta?.effort);
-    if (projectedEffort) entry.effort = projectedEffort;
+    if (meta?.effort) entry.effort = meta.effort;
     if (
       agentKeys !== undefined
       && !alias

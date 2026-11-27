@@ -63,21 +63,30 @@ describe('maxToolsForNpm', () => {
   });
 });
 
-describe('getReasoningCapabilities', () => {
-  it('returns anthropic levels for claude-sonnet-4-6', () => {
+describe('getReasoningCapabilities for Claude model IDs', () => {
+  // Principle: Feed input, check the return value.
+  it('does not infer effort levels or a default from the Sonnet model ID', () => {
     const caps = getReasoningCapabilities('@ai-sdk/anthropic', 'claude-sonnet-4-6');
-    expect(caps.levels).toEqual(['low', 'medium', 'high', 'max']);
-    expect(caps.defaultLevel).toBe('high');
-    expect(caps.supportsSummaries).toBe(true);
+    expect(caps).toMatchObject({ levels: [], defaultLevel: '' });
   });
 
-  it('returns anthropic levels for Vertex Claude models', () => {
-    const caps = getReasoningCapabilities(VERTEX_ANTHROPIC_NPM, 'claude-sonnet-4-6');
-    expect(caps.levels).toEqual(['low', 'medium', 'high']);
-    expect(caps.defaultLevel).toBe('high');
-    expect(caps.wireFormat).toEqual({ kind: 'anthropic-thinking' });
+  // Principle: Feed input, check the return value.
+  it('does not infer effort levels from a Claude model ID on Vertex', () => {
+    expect(getReasoningCapabilities(VERTEX_ANTHROPIC_NPM, 'claude-sonnet-4-6')).toMatchObject({
+      levels: [], defaultLevel: '',
+    });
   });
 
+  // Principle: Feed input, check the return value.
+  it('retains Vertex Claude levels while leaving a missing provider default unset', () => {
+    const caps = getReasoningCapabilities(VERTEX_ANTHROPIC_NPM, 'claude-sonnet-4-6', {
+      supportedReasoningEfforts: ['medium', 'high'],
+    });
+    expect(caps).toMatchObject({ levels: ['medium', 'high'], defaultLevel: '' });
+  });
+});
+
+describe('getReasoningCapabilities', () => {
   it('returns empty levels for non-reasoning anthropic model', () => {
     const caps = getReasoningCapabilities('@ai-sdk/anthropic', 'claude-haiku-4-5-20251001');
     expect(caps.levels).toEqual([]);
@@ -138,7 +147,6 @@ describe('getReasoningCapabilities', () => {
       systemMessageMode: 'developer',
     });
   });
-
 });
 
 describe('reported provider efforts', () => {
@@ -287,8 +295,11 @@ describe('effortProviderOptions + deepMergeProviderOptions', () => {
     });
   });
 
+  // Principle: Feed input, check the return value.
   it('maps Vertex Claude effort to Anthropic thinking options', () => {
-    expect(effortProviderOptions(VERTEX_ANTHROPIC_NPM, 'medium', 'claude-sonnet-4-6')).toEqual({
+    expect(effortProviderOptions(VERTEX_ANTHROPIC_NPM, 'medium', 'claude-sonnet-4-6', {
+      supportedReasoningEfforts: ['medium'],
+    })).toEqual({
       anthropic: { thinking: { type: 'adaptive' }, effort: 'medium' },
     });
   });

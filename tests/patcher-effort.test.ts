@@ -81,15 +81,6 @@ describe('PATCH 8/9 effort capability gates', () => {
     return runPatchScript(capabilityConfig);
   }
 
-  it('injects all four effort markers and bakes the projected high default for GPT-5.6', () => {
-    const out = runCapabilityPatch();
-    expect(out).toContain('/*ccpatch:effort*/');
-    expect(out).toContain('/*ccpatch:xhigh-effort*/');
-    expect(out).toContain('/*ccpatch:max-effort*/');
-    expect(out).toContain('/*ccpatch:default-effort*/');
-    expect(out).toContain('"extended":"high"');
-  });
-
   it.each(CAPABILITY_GATES)('grants configured $name to the extended (GPT-5.6) identity, bare and [1m]', ({ functionName }) => {
     const out = runCapabilityPatch();
     expect(executeCapability(out, functionName, 'extended', false)).toBe(true);
@@ -134,9 +125,9 @@ describe('PATCH 8/9 effort capability gates', () => {
   );
 
   it.each(['extended', 'extended[1m]', 'leverframe:openai-oauth:gpt-5.6-sol', 'leverframe:openai-oauth:gpt-5.6-sol[1m]'])(
-    'returns the projected native "high" default for configured key %s',
+    'uses the provider-reported medium default for configured key %s',
     modelId => {
-      expect(executeDefaultEffort(runCapabilityPatch(), modelId, 'medium')).toBe('high');
+      expect(executeDefaultEffort(runCapabilityPatch(), modelId, 'low')).toBe('medium');
     },
   );
 
@@ -153,10 +144,14 @@ describe('PATCH 8/9 effort capability gates', () => {
   it.each([
     { levels: ['low', 'high'], defaultLevel: 'high' },
     { levels: ['low', 'medium', 'high'], defaultLevel: 'max' },
-  ])('rejects effort metadata that cannot project onto the native ladder', effort => {
-    expect(() => applyLeverframePatches(CLAUDE_FIXTURE, {
-      'leverframe:openai:model': { effort },
-    })).toThrow(/must declare at least low\/medium\/high with a declared default level/);
+    { levels: ['low', 'high', 'max'] },
+  ])('withholds controls for an unrepresentable ladder without rejecting the model', effort => {
+    const out = runPatchScript({
+      ...capabilityConfig,
+      'leverframe:provider:reasoning-model': { alias: 'scout', effort },
+    });
+    expect(executeCapability(out, 'OI', 'scout', true)).toBe(false);
+    expect(executeCapability(out, 'eqe', 'scout', true)).toBe(false);
   });
 
   it('skips PATCH 8/9 entirely when no configured model declares an effort ladder', () => {
