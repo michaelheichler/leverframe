@@ -189,7 +189,9 @@ The installed Leverframe bundle matches the verified local build. The fresh acco
 
 ## Keychain repeated-read correction
 
-A stable chunked credential read previously made 2N+5 native password reads for N chunks. The helper now reuses each native value within one read or peek operation. Writes and deletions invalidate that value before verification. Separate helper invocations still read fresh state. Evidence-store initialization also reuses its derived key and store within the process, with eight bounded cache entries and failed-initialization eviction. These changes remove repeated authentication work without moving provider credentials to plaintext or changing Keychain permissions. macOS can still request approval for distinct protected items after a Node executable change. Whole-service inventory remains part of credential repair and deletion recovery.
+A stable chunked credential read previously made 2N+5 native password reads for N chunks. The helper now reuses each native value within one read or peek operation. Writes and deletions invalidate that value before verification. Separate helper invocations still read fresh state. Evidence-store initialization also reuses its derived key and store within the process, with eight bounded cache entries and failed-initialization eviction. These changes remove repeated authentication work. Provider credentials keep their existing storage and Keychain permissions.
+
+Keychain can still request approval for distinct protected items after a Node executable change. Whole-service inventory remains available during credential recovery and deletion.
 
 ## Selectable Antigravity efforts
 
@@ -197,4 +199,4 @@ Discovery retains each provider group as an effort-to-model map, including only 
 
 Claude Code output_config.effort travels through the Antigravity adapter as a routing choice. The subscription request resolves its target from the authenticated account catalog and validates reciprocal group membership before dispatch. Missing, foreign-account and unavailable mappings fail locally with a refresh message. The internal effort header never reaches Google. Public Gemini thinking-level enums do not limit this path.
 
-Deterministic SDK and real HTTP proxy fixtures verify successive effort changes through one alias in streaming and non-streaming modes, with stable session identity and prompt content. An effort change selects a different upstream model variant, so Google may maintain a separate prompt cache for that variant.
+SDK and HTTP proxy fixtures verify successive effort changes through one alias. They cover streaming requests, non-streaming requests, stable session identity and stable prompt content. Google controls cache reuse when the selected variant changes.
