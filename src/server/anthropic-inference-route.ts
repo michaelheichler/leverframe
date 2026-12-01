@@ -77,6 +77,7 @@ export async function handleAnthropicMessages(
       request: body,
       sessionId: claudeSessionId,
       routeIdentity: `${inferenceProvider(model)}:${model.id}`,
+      accountScope: model.oauthAccountId ?? model.accountId,
       contextWindow: reportedContextWindow(model.contextWindow, model.contextWindowUnconfirmed),
       signal: clientAbort.signal,
     });

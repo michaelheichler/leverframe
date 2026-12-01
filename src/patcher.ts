@@ -128,6 +128,12 @@ function buildPatchModelMeta(
 
 export function reasoningEffortForPatch(provider: RegistryProvider, model: CachedModel): PatchScriptEffort | undefined {
   const npm = model.npm ?? provider.api.npm;
+  if (provider.id === 'antigravity' && model.modelFormat === 'cloud-code') {
+    const levels = model.supportedReasoningEfforts;
+    if (!levels?.length) return undefined;
+    const defaultLevel = model.defaultReasoningEffort;
+    return { levels: [...levels], ...(defaultLevel && levels.includes(defaultLevel) ? { defaultLevel } : {}) };
+  }
   if (!npm || model.modelFormat !== 'openai') return undefined;
   const metadata: ReasoningMetadata = {
     providerId: provider.templateId ?? provider.id,

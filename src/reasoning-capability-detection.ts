@@ -9,6 +9,7 @@ export type ReasoningWireFormat =
   | { kind: 'openai-reasoning-effort' }
   | { kind: 'anthropic-thinking' }
   | { kind: 'google-thinking-config' }
+  | { kind: 'antigravity-model-tier' }
   | { kind: 'mistral-reasoning-effort' }
   | { kind: 'deepseek-thinking' };
 
@@ -216,6 +217,7 @@ export function getReasoningCapabilities(
   }
 
   if (npm === '@ai-sdk/google') {
+    if (metadata?.providerId === 'antigravity') return metadataReasoningCapabilities(metadata, { kind: 'antigravity-model-tier' });
     return googleReasoningCapabilities(metadata);
   }
 
@@ -291,6 +293,7 @@ export function effortProviderOptions(
   }
 
   if (npm === '@ai-sdk/google') {
+    if (metadata?.providerId === 'antigravity') return reportedEffort(metadata, effort) ? { antigravity: { effort } } : undefined;
     return googleReasoningCapabilities(metadata).levels.includes(effort)
       ? { google: { thinkingConfig: { thinkingLevel: effort, includeThoughts: true } } }
       : undefined;

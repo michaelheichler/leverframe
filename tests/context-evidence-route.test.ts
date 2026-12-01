@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { KeyringOperation, KeyringResult } from '../src/keyring-operations.js';
 import { runIsolatedKeyringOperation } from '../src/keyring-operations.js';
 import { openEvidenceStore } from '../src/context/evidence-runtime.js';
-import { TRUSTED_METADATA_KEYRING_ACCOUNT, TRUSTED_METADATA_KEYRING_SERVICE } from '../src/context/workspace-digest-key.js';
 import { runEvidenceCommand } from '../src/evidence-command.js';
 import { createGatewayModelCatalog } from '../src/server/models.js';
 import { startServer } from '../src/server/router.js';
@@ -35,6 +34,7 @@ afterEach(() => {
 });
 
 describe('evidence retrieval interfaces', () => {
+  // Principle: Mock only at the edge.
   it('requires the local API token and retrieves exact evidence for the matching session', async () => {
     const fixture = createRuntimeFixture();
     const server = await startServer({
@@ -50,16 +50,14 @@ describe('evidence retrieval interfaces', () => {
       const response = await evidenceRequest(server.url, { sessionId: 'session-a', reference }, 'local-token');
       expect(response.status).toBe(200);
       await expect(response.json()).resolves.toEqual({ content: 'Original content stays exact.\n' });
-      expect(runIsolatedKeyringOperation).toHaveBeenCalledTimes(1);
-      expect(runIsolatedKeyringOperation).toHaveBeenCalledWith({
-        operation: 'read', service: TRUSTED_METADATA_KEYRING_SERVICE, account: TRUSTED_METADATA_KEYRING_ACCOUNT,
-      });
+      expect(runIsolatedKeyringOperation).not.toHaveBeenCalled();
     } finally {
       await server.close();
       fixture.close();
     }
   });
 
+  // Principle: Mock only at the edge.
   it('prints exact source content through the evidence command', async () => {
     const fixture = createRuntimeFixture();
     let output = '';
@@ -72,16 +70,14 @@ describe('evidence retrieval interfaces', () => {
       vi.mocked(runIsolatedKeyringOperation).mockClear();
       await expect(runEvidenceCommand(['get', 'session-a', reference])).resolves.toBe(0);
       expect(output).toBe('Exact terminal evidence.');
-      expect(runIsolatedKeyringOperation).toHaveBeenCalledTimes(1);
-      expect(runIsolatedKeyringOperation).toHaveBeenCalledWith({
-        operation: 'read', service: TRUSTED_METADATA_KEYRING_SERVICE, account: TRUSTED_METADATA_KEYRING_ACCOUNT,
-      });
+      expect(runIsolatedKeyringOperation).not.toHaveBeenCalled();
     } finally {
       write.mockRestore();
       fixture.close();
     }
   });
 
+  // Principle: Mock only at the edge.
   it('returns failure instead of source content when the command session does not match', async () => {
     const fixture = createRuntimeFixture();
     let output = '';

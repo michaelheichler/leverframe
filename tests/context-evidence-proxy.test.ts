@@ -32,6 +32,7 @@ type ResultMessage = { role: string; content: string | Record<string, unknown>[]
 type DuplicateRequest = { model: string; max_tokens: number; system: { type: string; text: string }[]; messages: ResultMessage[]; stream: false };
 const sessionId = '11111111-1111-4111-8111-111111111111';
 
+// Principle: Mock only at the edge.
 it('reduces repeated tool output before a fake upstream receives the request', async () => {
   const workspace = createWorkspace();
   const received: Record<string, unknown>[] = [];
@@ -50,7 +51,6 @@ it('reduces repeated tool output before a fake upstream receives the request', a
     expect(vi.mocked(runIsolatedKeyringOperation).mock.calls.map(([input]) => input)).toEqual([
       { operation: 'read', service: TRUSTED_METADATA_KEYRING_SERVICE, account: TRUSTED_METADATA_KEYRING_ACCOUNT },
       { operation: 'write', service: TRUSTED_METADATA_KEYRING_SERVICE, account: TRUSTED_METADATA_KEYRING_ACCOUNT, value: expect.any(String) },
-      { operation: 'read', service: TRUSTED_METADATA_KEYRING_SERVICE, account: TRUSTED_METADATA_KEYRING_ACCOUNT },
       { operation: 'read', service: TRUSTED_METADATA_KEYRING_SERVICE, account: TRUSTED_METADATA_KEYRING_ACCOUNT },
     ]);
   } finally {

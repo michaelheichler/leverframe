@@ -85,6 +85,10 @@ export interface CachedModel {
 
   supportedParameters?: string[];
 
+  video?: boolean;
+  supportedMimeTypes?: string[];
+  thinkingLevel?: number;
+
   reasoning?: boolean;
 
   supportsTemperature?: boolean;
@@ -92,6 +96,7 @@ export interface CachedModel {
   vision?: boolean;
 
   supportedReasoningEfforts?: string[];
+  reasoningModelIds?: Record<string, string>;
 
   defaultReasoningEffort?: string;
 

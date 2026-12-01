@@ -5,6 +5,7 @@ export interface AntigravityAuthSnapshot {
 }
 
 export const ANTIGRAVITY_ORIGIN = 'https://daily-cloudcode-pa.googleapis.com';
+export const ANTIGRAVITY_EFFORT_HEADER = 'x-leverframe-antigravity-effort';
 export const ANTIGRAVITY_SESSION_HEADER = 'x-leverframe-antigravity-session';
 export const ANTIGRAVITY_REQUEST_TIMEOUT_MS = 20_000;
 

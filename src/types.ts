@@ -43,6 +43,11 @@ export interface LocalProviderModel {
 
   supportedParameters?: string[];
 
+  vision?: boolean;
+  video?: boolean;
+  supportedMimeTypes?: string[];
+  thinkingLevel?: number;
+
   reasoning?: boolean;
   supportsTemperature?: boolean;
   supportedReasoningEfforts?: string[];

@@ -1,3 +1,4 @@
+import { antigravityUserAgent } from './client-identity.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ANTIGRAVITY_ORIGIN, AntigravityError, objectRecord } from './types.js';
 import { requestGoogleJson } from './http.js';
@@ -21,7 +22,7 @@ export async function callAntigravityRpc(accessToken: string, method: string, pa
   if (options.accountId) assertAntigravityBillingAllowed(options.accountId);
   const result = await requestGoogleJson(`${ANTIGRAVITY_ORIGIN}/v1internal:${method}`, {
     method: 'POST', signal: options.signal,
-    headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', 'user-agent': 'antigravity' },
+    headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', 'user-agent': await antigravityUserAgent(options) },
     body: JSON.stringify(payload),
   }, options.fetchImpl, payload => observeDiscoveryBilling(options, payload));
   return result;
@@ -56,7 +57,7 @@ async function onboardProject(accessToken: string, tier: string, options: Discov
     await delay(1000, undefined, { signal });
     if (options.accountId) assertAntigravityBillingAllowed(options.accountId);
     operation = await requestGoogleJson(`${ANTIGRAVITY_ORIGIN}/v1internal/${name}`, {
-      signal, headers: { authorization: `Bearer ${accessToken}`, 'user-agent': 'antigravity' },
+      signal, headers: { authorization: `Bearer ${accessToken}`, 'user-agent': await antigravityUserAgent(options) },
     }, options.fetchImpl, payload => observeDiscoveryBilling(options, payload));
     const result = completedProject(operation);
     if (result) return result;

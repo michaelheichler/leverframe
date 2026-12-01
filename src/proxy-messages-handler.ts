@@ -104,6 +104,7 @@ async function dispatchPreparedMessage(prepared: PreparedProxyMessage, messagesE
     request: prepared.anthropicBody,
     sessionId: claudeSessionId,
     routeIdentity: `${providerId}:${route.realModelId}`,
+    accountScope: route.oauthAccountId ?? route.accountId,
     contextWindow: reportedContextWindow(route.contextWindow, route.contextWindowUnconfirmed),
     signal: clientAbort.signal,
   });

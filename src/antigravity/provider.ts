@@ -3,7 +3,7 @@ import type { LanguageModelV4Usage, SharedV4ProviderMetadata } from '@ai-sdk/pro
 import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { resolveAntigravityAuth } from './auth.js';
 import { createAntigravityFetch } from './backend.js';
-import { ANTIGRAVITY_ORIGIN, AntigravityError } from './types.js';
+import { ANTIGRAVITY_ORIGIN, ANTIGRAVITY_EFFORT_HEADER, AntigravityError } from './types.js';
 
 function withReportedCacheUsage<T extends {
   usage: LanguageModelV4Usage;
@@ -37,6 +37,7 @@ export function createAntigravityLanguageModel(input: {
     apiKey: '', baseURL: `${ANTIGRAVITY_ORIGIN}/v1beta`,
     fetch: createAntigravityFetch({
       fetchImpl: input.fetchImpl,
+      registryAccountId: input.registryAccountId,
       resolveAuth: async () => {
         const auth = await resolveAntigravityAuth(input.expectedAccountId, { registryAccountId: input.registryAccountId });
         if (auth.accountId !== input.expectedAccountId) throw new AntigravityError('Antigravity account changed. Select a model again.', 409);
@@ -48,13 +49,20 @@ export function createAntigravityLanguageModel(input: {
     model,
     middleware: {
       specificationVersion: 'v4',
-      transformParams: async ({ params }) => ({
-        ...params,
-        prompt: [
-          ...params.prompt.filter(message => message.role === 'system'),
-          ...params.prompt.filter(message => message.role !== 'system'),
-        ],
-      }),
+      transformParams: async ({ params }) => {
+        const effort = params.providerOptions?.antigravity?.effort;
+        if (effort !== undefined && (typeof effort !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(effort))) {
+          throw new AntigravityError('Antigravity effort is invalid.', 400);
+        }
+        return {
+          ...params,
+          ...(typeof effort === 'string' ? { headers: { ...params.headers, [ANTIGRAVITY_EFFORT_HEADER]: effort } } : {}),
+          prompt: [
+            ...params.prompt.filter(message => message.role === 'system'),
+            ...params.prompt.filter(message => message.role !== 'system'),
+          ],
+        };
+      },
       wrapGenerate: async ({ doGenerate }) => withReportedCacheUsage(await doGenerate()),
       wrapStream: async ({ doStream }) => {
         const result = await doStream();

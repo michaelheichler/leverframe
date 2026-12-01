@@ -6,6 +6,20 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+## [0.5.9] - 2026-12-01
+
+### Added
+
+- Antigravity discovers current Google model groups and selectable efforts through subscription OAuth, without a Google app or CLI. Client releases come from Google service metadata, with a bounded local cache.
+- Antigravity aliases retain their identity while Claude Code effort selections route to the matching account-discovered model variant. Available efforts and target IDs come from provider metadata.
+
+### Fixed
+
+- Antigravity retains model limits, media capabilities, MIME types and reasoning metadata through catalog materialization and the login patch.
+- Encrypted duplicate-evidence caching preserves stable references across Antigravity requests and isolates accounts and conversations.
+- Credential reads avoid duplicate native Keychain lookups within one operation. Evidence-store initialization reuses its resolved key within the process.
+- Cancelling one caller no longer cancels another caller sharing a client-release lookup.
+
 ### Changed
 
 - The ChatGPT plan uses the Codex device sign-in and the Codex backend at `https://chatgpt.com/backend-api/codex` again. Requests use plain HTTP streaming. The provider ID `openai-chatgpt-plan` and the model aliases stay the same.

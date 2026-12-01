@@ -1,3 +1,5 @@
+import { resolveAntigravityEffortModel } from './effort-routing.js';
+import { antigravityUserAgent } from './client-identity.js';
 import { randomUUID } from 'node:crypto';
 import { buildAntigravityEnvelope } from './envelope.js';
 import { assertAntigravityBillingAllowed, recordAntigravityCreditConsumption } from './billing-policy.js';
@@ -5,7 +7,7 @@ import { unwrapAntigravityResponse } from './response.js';
 import { readGoogleJson } from './http.js';
 import { createAntigravitySignatureCodec } from './signatures.js';
 import { persistAntigravityToolParts, restoreAntigravityToolParts } from './tool-parts.js';
-import { ANTIGRAVITY_ORIGIN, ANTIGRAVITY_SESSION_HEADER, AntigravityError, objectRecord, type AntigravityAuthSnapshot } from './types.js';
+import { ANTIGRAVITY_ORIGIN, ANTIGRAVITY_EFFORT_HEADER, ANTIGRAVITY_SESSION_HEADER, AntigravityError, objectRecord, type AntigravityAuthSnapshot } from './types.js';
 
 function quotaRetryDelay(error: Record<string, unknown> | undefined, header: string | null): number | undefined {
   const details = Array.isArray(error?.details) ? error.details.map(objectRecord) : [];
@@ -53,6 +55,7 @@ async function subscriptionResponse(response: Response, observe: (payload: Recor
 export function createAntigravityFetch(input: {
   resolveAuth: () => Promise<AntigravityAuthSnapshot>;
   fetchImpl?: typeof fetch;
+  registryAccountId?: string;
 }): typeof fetch {
   return async (resource, init) => {
     const request = new Request(resource, init);
@@ -65,12 +68,14 @@ export function createAntigravityFetch(input: {
     const codec = createAntigravitySignatureCodec({ accountId: auth.accountId, sessionId });
     const envelope = buildAntigravityEnvelope({
       ...operation, projectId: auth.projectId,
+      modelId: resolveAntigravityEffortModel({ accountId: auth.accountId, registryAccountId: input.registryAccountId,
+        modelId: operation.modelId, effort: request.headers.get(ANTIGRAVITY_EFFORT_HEADER) ?? undefined }),
       sessionId, request: restoreAntigravityToolParts(content, codec),
     });
     const operationName = operation.streaming ? 'streamGenerateContent?alt=sse' : 'generateContent';
     const response = await (input.fetchImpl ?? globalThis.fetch)(`${ANTIGRAVITY_ORIGIN}/v1internal:${operationName}`, {
       method: 'POST', signal: request.signal, redirect: 'manual', body: JSON.stringify(envelope),
-      headers: { authorization: `Bearer ${auth.accessToken}`, 'content-type': 'application/json', 'user-agent': 'antigravity' },
+      headers: { authorization: `Bearer ${auth.accessToken}`, 'content-type': 'application/json', 'user-agent': await antigravityUserAgent({ fetchImpl: input.fetchImpl, signal: request.signal }) },
     });
     const observe = (payload: Record<string, unknown>) => {
       recordAntigravityCreditConsumption(auth.accountId, payload);

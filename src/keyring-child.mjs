@@ -20,11 +20,17 @@ try {
   const keyring = await import(input.moduleUrl);
   const { Entry } = keyring;
 
+  const reads = new Map();
+  const readKey = (service, account) => JSON.stringify([service, account]);
   const raw = (service, account) => {
-    const value = new Entry(service, account).getPassword();
-    return value === undefined ? null : value;
+    const key = readKey(service, account);
+    if (reads.has(key)) return reads.get(key);
+    const value = new Entry(service, account).getPassword() ?? null;
+    if (input.operation === 'read' || input.operation === 'peek') reads.set(key, value);
+    return value;
   };
   const set = (service, account, value) => {
+    reads.delete(readKey(service, account));
     new Entry(service, account).setPassword(value);
     if (raw(service, account) !== value) throw integrity('keyring write verification failed');
   };
@@ -33,6 +39,7 @@ try {
     const existing = raw(service, account);
     if (existing === null) {
       entry.deletePassword();
+      reads.delete(readKey(service, account));
       return raw(service, account) === null;
     }
     const tombstone = existing.startsWith(DELETE_TOMBSTONE_PREFIX)
@@ -40,6 +47,7 @@ try {
       : DELETE_TOMBSTONE_PREFIX + randomUUID();
     if (existing !== tombstone) set(service, account, tombstone);
     if (!entry.deletePassword()) return false;
+    reads.delete(readKey(service, account));
     return raw(service, account) === null;
   };
   const chunkAccount = (account, marker, index) => marker.generation

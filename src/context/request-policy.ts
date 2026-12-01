@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { estimateAnthropicInputTokens } from '../anthropic-endpoints.js';
 import { groupAnthropicContext, isJsonShapedAnthropicMessage } from './anthropic-context-groups.js';
 import { reduceDuplicateToolResults } from './deterministic-reduction.js';
@@ -11,6 +12,7 @@ export interface RequestPolicyInput<T extends object> {
   request: T;
   sessionId: string | undefined;
   routeIdentity: string;
+  accountScope?: string;
   contextWindow: number | undefined;
   signal: AbortSignal;
 }
@@ -50,6 +52,9 @@ export async function applyRequestContextPolicy<T extends object>(input: Request
     try { preferences = loadPreferences(); } catch {}
     const providerId = input.routeIdentity.split(':', 1)[0] ?? '';
     if (preferences?.preserveCachePrefixProviders?.includes(providerId)) return unchanged('preserve_cache_prefix');
+    if (providerId === 'antigravity' && !input.accountScope) return unchanged('missing_account_scope');
+    const evidenceSession = providerId === 'antigravity'
+      ? createHash('sha256').update(JSON.stringify([input.accountScope, sessionId])).digest('hex') : sessionId;
     const groups = groupAnthropicContext(body.messages);
     if (groups.diagnostics.length) return unchanged('invalid_context');
     const estimatedInputTokens = estimateAnthropicInputTokens(request);
@@ -59,13 +64,14 @@ export async function applyRequestContextPolicy<T extends object>(input: Request
     const useStore = async <R>(operation: (store: Awaited<ReturnType<typeof openEvidenceStore>>) => Promise<R>) => {
       try { return await operation(await getStore()); } catch (error) { storageFailed = true; throw error; }
     };
-    const reduced = await reduceDuplicateToolResults({ request, sessionId, signal, store: {
+    const reduced = await reduceDuplicateToolResults({ request, sessionId: evidenceSession, signal, store: {
       put: (session, content) => useStore(evidence => evidence.put(session, content)),
       get: (session, reference) => useStore(evidence => evidence.get(session, reference)),
     } });
     if (signal.aborted) return unchanged('aborted');
     const fallback: RequestPolicyResult<T> = { request: reduced.request, outcome: reduced.reduced ? 'reduced' : 'unchanged', reason: reduced.reduced ? 'duplicate_evidence' : storageFailed ? 'evidence_unavailable' : 'no_reduction', estimatedInputTokens };
     try {
+      if (providerId === 'antigravity') return fallback;
       const settings = preferences?.summarySettings;
       if (!settings?.enabled || !settings.engineId) return fallback;
       const engine = configuredPaidSummaryEngine(settings.engineId);
