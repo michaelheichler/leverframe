@@ -221,11 +221,16 @@ export function printProviderDetailPanel(
   ]);
 }
 
-export function printOAuthStepsPanel(title: string, providerLabel: string): void {
+export function printOAuthStepsPanel(title: string, providerLabel: string, flow: 'device' | 'browser' | 'manual' = 'device'): void {
   printPanel(pc.cyan(title), [
     `${pc.white('1. Open the URL below in your browser')}`,
-    `${pc.white('2. Enter the code when prompted')}`,
-    `${pc.white('3. Approve access for ')}${fmtProvider(providerLabel)}`,
+    ...(flow === 'device' ? [
+      `${pc.white('2. Enter the code when prompted')}`,
+      `${pc.white('3. Approve access for ')}${fmtProvider(providerLabel)}`,
+    ] : [
+      `${pc.white('2. Approve access for ')}${fmtProvider(providerLabel)}`,
+      pc.white(flow === 'manual' ? '3. Paste the full localhost callback URL here' : '3. Return here after the browser confirms sign-in'),
+    ]),
   ]);
 }
 

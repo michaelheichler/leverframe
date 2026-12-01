@@ -1,5 +1,9 @@
 # Antigravity implementation verification
 
+## SSH callback entry, 2026-12-01
+
+Manual OAuth fixtures cover the original redirect URI and PKCE exchange, state checks, duplicate parameters, foreign callback addresses, denial, cancellation and timeout. An occupied callback port does not prevent manual sign-in. Terminal checks confirm hidden input and normal terminal restoration after timeout. Production review found no issues. These checks use fixture credentials without live Google authorization or inference. Tux still needs interactive Google approval before its account catalog and aliases can complete.
+
 The main checkout now contains the subscription adapter from
 `feat/antigravity-subscription`. Interactive backend evidence remains open.
 

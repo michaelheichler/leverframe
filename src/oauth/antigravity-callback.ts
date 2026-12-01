@@ -2,11 +2,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { timingSafeEqual } from 'node:crypto';
 import { AntigravityError } from '../antigravity/types.js';
 
-function callbackCode(req: IncomingMessage, res: ServerResponse, expectedState: string): string {
-  const url = new URL(req.url ?? '/', 'http://localhost');
-  if (req.method !== 'GET' || url.pathname !== '/oauth-callback') {
-    res.writeHead(404).end();
-    return '';
+function authorizationCode(url: URL, expectedState: string): string {
+  if (url.searchParams.getAll('state').length !== 1 || url.searchParams.getAll('code').length > 1) {
+    throw new AntigravityError('Antigravity authorization response is invalid.', 400);
   }
   const state = Buffer.from(url.searchParams.get('state') ?? '');
   const expected = Buffer.from(expectedState);
@@ -19,12 +17,54 @@ function callbackCode(req: IncomingMessage, res: ServerResponse, expectedState: 
   return code;
 }
 
+function callbackCode(req: IncomingMessage, res: ServerResponse, expectedState: string): string {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  if (req.method !== 'GET' || url.pathname !== '/oauth-callback') {
+    res.writeHead(404).end();
+    return '';
+  }
+  return authorizationCode(url, expectedState);
+}
+
+async function receiveManualCode(options: {
+  state: string; port: number; openAuthorization: (redirectUri: string) => void;
+  readAuthorizationResponse: (signal: AbortSignal) => Promise<string>;
+}, signal: AbortSignal): Promise<{ code: string; redirectUri: string }> {
+  const redirectUri = `http://localhost:${options.port}/oauth-callback`;
+  const expected = new URL(redirectUri);
+  let rejectAbort!: (error: unknown) => void;
+  const aborted = new Promise<never>((_, reject) => { rejectAbort = reject; });
+  const abort = () => rejectAbort(new AntigravityError('Antigravity login cancelled or timed out.', 408));
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    options.openAuthorization(redirectUri);
+    if (signal.aborted) abort();
+    const response = await Promise.race([options.readAuthorizationResponse(signal), aborted]);
+    signal.throwIfAborted();
+    let url: URL;
+    try { url = new URL(response.trim()); } catch {
+      throw new AntigravityError('Paste the complete Antigravity localhost callback URL.', 400);
+    }
+    if (response.length > 16_384 || url.origin !== expected.origin || url.pathname !== expected.pathname
+      || url.username || url.password || url.hash) {
+      throw new AntigravityError('Antigravity callback URL did not match this login.', 400);
+    }
+    return { code: authorizationCode(url, options.state), redirectUri };
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 export async function receiveAntigravityCode(options: {
   state: string; port: number; signal?: AbortSignal; timeoutMs: number;
   openAuthorization: (redirectUri: string) => void;
+  readAuthorizationResponse?: (signal: AbortSignal) => Promise<string>;
 }): Promise<{ code: string; redirectUri: string }> {
   const signal = AbortSignal.any([AbortSignal.timeout(options.timeoutMs), ...(options.signal ? [options.signal] : [])]);
   signal.throwIfAborted();
+  if (options.readAuthorizationResponse) {
+    return receiveManualCode({ ...options, readAuthorizationResponse: options.readAuthorizationResponse }, signal);
+  }
   let complete!: (value: string) => void;
   let fail!: (error: unknown) => void;
   const codePromise = new Promise<string>((resolve, reject) => { complete = resolve; fail = reject; });

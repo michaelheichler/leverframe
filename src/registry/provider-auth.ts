@@ -14,6 +14,7 @@ import {
 import { runChatGptPlanDeviceCodeFlow } from '../oauth/chatgpt-codex-login.js';
 import { OPENAI_CHATGPT_PLAN_PROVIDER_ID } from '../constants.js';
 import { runAntigravityOAuthFlow } from '../oauth/antigravity.js';
+import { needsManualAuthorization, readAuthorizationResponse } from '../oauth/manual-response.js';
 import { sleepMs } from '../oauth/pkce.js';
 import {
   supportsNativeOAuth,
@@ -53,10 +54,7 @@ const PROVIDER_DISPLAY: Record<NativeOAuthProviderId, string> = {
 };
 
 function openBrowser(url: string): void {
-  const headless = process.env['SSH_CONNECTION']
-    || process.env['SSH_TTY']
-    || (process.platform === 'linux' && !process.env['DISPLAY'] && !process.env['WAYLAND_DISPLAY']);
-  if (headless) return;
+  if (needsManualAuthorization()) return;
   open(url).catch(() => {});
 }
 
@@ -65,7 +63,8 @@ async function runNativeDeviceCode(
   signal: AbortSignal | undefined,
 ): Promise<StoredOAuthCredential> {
   const label = PROVIDER_DISPLAY[providerId];
-  printOAuthStepsPanel(`${label}: Sign in`, label);
+  const manual = providerId === 'antigravity' && needsManualAuthorization();
+  printOAuthStepsPanel(`${label}: Sign in`, label, providerId === 'antigravity' ? (manual ? 'manual' : 'browser') : 'device');
 
   const spinner = p.spinner();
   spinner.start('Waiting for authorization...');
@@ -81,6 +80,7 @@ async function runNativeDeviceCode(
     if (providerId === 'antigravity') {
       const credential = await runAntigravityOAuthFlow({
         signal,
+        readAuthorizationResponse: manual ? readAuthorizationResponse : undefined,
         confirmBillingRecovery: async () => {
           const answer = await p.confirm({ message: 'Antigravity reported credit use. Review Google billing before continuing. Resume subscription requests?' });
           return !p.isCancel(answer) && answer === true;

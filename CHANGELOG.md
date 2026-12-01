@@ -6,6 +6,13 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+## [0.5.10] - 2026-12-01
+
+### Fixed
+
+- Antigravity sign-in over SSH accepts the complete browser callback URL through hidden terminal input. It checks the callback address and state and retains PKCE without requiring a remote callback listener.
+- Antigravity browser sign-in shows browser instructions instead of device-code instructions. SSH input supports cancellation and the login timeout.
+
 ## [0.5.9] - 2026-12-01
 
 ### Added

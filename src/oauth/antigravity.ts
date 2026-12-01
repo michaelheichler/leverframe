@@ -40,12 +40,14 @@ export async function runAntigravityOAuthFlow(options: {
   fetchImpl?: typeof fetch;
   callbackPort?: number;
   timeoutMs?: number;
+  readAuthorizationResponse?: (signal: AbortSignal) => Promise<string>;
   confirmBillingRecovery?: (accountId: string) => Promise<boolean>;
 }): Promise<StoredOAuthCredential> {
   const pkce = await generatePkce();
   const state = generateOAuthState();
   const { code, redirectUri } = await receiveAntigravityCode({
     state, port: options.callbackPort ?? 51121, signal: options.signal, timeoutMs: options.timeoutMs ?? 300_000,
+    readAuthorizationResponse: options.readAuthorizationResponse,
     openAuthorization: redirect => {
       const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
       url.search = new URLSearchParams({
