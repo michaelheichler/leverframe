@@ -1,5 +1,13 @@
 # Antigravity implementation verification
 
+## Neon teammate failure, 2026-12-02
+
+Live Neon Low requests returned HTTP 200 on Mac and tux. Streaming also returned HTTP 200. A request using the failing teammate's 255 tool definitions reproduced HTTP 400, INVALID_ARGUMENT. Google identified numeric enum values under function declarations as invalid values for its string enum field.
+
+A controlled wire change moved tool schemas from `parameters` to `parametersJsonSchema`, retaining numeric values. The same tool set then returned HTTP 200 with both 512 and 128,000 output-token limits. The experiment used a short diagnostic prompt and did not execute teammate tools. These results identify a tool-schema serialization failure, rather than a model alias, effort, authentication or quota failure. The original failed teammate request selected High. Low reproduces the same schema rejection.
+
+The production envelope now uses the JSON Schema field for direct function declarations. A fresh live test of that code returned HTTP 200 on tux with Neon Low, streaming, all 255 tool definitions and the original output limit. The failing numeric enums belong to the Consensus search tool's `sjr_min` and `sjr_max` fields. Seventeen regression cases cover both SDK modes, enum value types, nullable arguments, input preservation and existing JSON Schema fields. The conversion restores OpenAPI nullable markers as explicit JSON Schema null alternatives. It leaves literal default, example and enum data intact. The diagnostic request returned OK without executing tools. It does not establish that the full teammate task or every tool continuation succeeds.
+
 ## SSH callback entry, 2026-12-01
 
 Manual OAuth fixtures cover the original redirect URI and PKCE exchange, state checks, duplicate parameters, foreign callback addresses, denial, cancellation and timeout. An occupied callback port does not prevent manual sign-in. Terminal checks confirm hidden input and normal terminal restoration after timeout. Production review found no issues. These checks use fixture credentials without live Google authorization or inference. Tux still needs interactive Google approval before its account catalog and aliases can complete.

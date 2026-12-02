@@ -6,6 +6,12 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+## [0.5.11] - 2026-12-02
+
+### Fixed
+
+- Antigravity sends function parameter schemas through Google's JSON Schema field. Numeric and boolean enum values keep their types and no longer cause HTTP 400 when Claude Code includes MCP tools. Nullable arguments retain explicit null alternatives.
+
 ## [0.5.10] - 2026-12-01
 
 ### Fixed
