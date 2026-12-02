@@ -1,5 +1,13 @@
 # Antigravity implementation verification
 
+## Subagent 429 investigation, 2026-12-02
+
+Small diagnostic requests passed while the actual Neon subagent request still failed. The captured request contained 256 tools, both harness and hook instructions, user context, High effort and a 128,000-token output limit. Replaying it reproduced Google's HTTP 429 with RESOURCE_EXHAUSTED. Low effort, a 512-token output limit, removing tools, combining system parts and JSON markup escaping did not resolve the rejection.
+
+A controlled instruction comparison isolated a stock harness sentence about external pasted material. Rephrasing that description changed the complete request to HTTP 200. The protective rule, marker, subsequent instruction checks, ADW content, tools and user context remain present. No tool ran during the diagnostic replay. Small-request recovery alone did not establish that the subagents could run.
+
+The production fix completed a live streaming turn using the captured subagent request through the OAuth account scheduler. Neon High returned eight tool calls with HTTP 200. No tool executed. Google reported 92,750 input tokens, including 90,701 cached tokens, and 2,057 output tokens. Eight deterministic regressions cover SDK streaming and generation, preserved quoted data and policy text, unchanged inputs and idempotence. Production review found no issues. The original interactive teammate workflow still needs a retry with the updated runtime.
+
 ## Neon teammate failure, 2026-12-02
 
 Live Neon Low requests returned HTTP 200 on Mac and tux. Streaming also returned HTTP 200. A request using the failing teammate's 255 tool definitions reproduced HTTP 400, INVALID_ARGUMENT. Google identified numeric enum values under function declarations as invalid values for its string enum field.

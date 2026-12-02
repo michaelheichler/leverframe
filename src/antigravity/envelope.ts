@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AntigravityError, objectRecord } from './types.js';
+import { compatibleAntigravityInstructions } from './instructions.js';
 
 const REQUEST_FIELDS = new Set([
   'contents', 'systemInstruction', 'generationConfig', 'tools', 'toolConfig', 'safetySettings',
@@ -76,6 +77,7 @@ export function buildAntigravityEnvelope(input: {
     requestType: 'agent',
     requestId: `agent-${randomUUID()}`,
     request: { ...input.request,
+      ...(input.request.systemInstruction === undefined ? {} : { systemInstruction: compatibleAntigravityInstructions(input.request.systemInstruction) }),
       ...(input.request.tools === undefined ? {} : { tools: jsonSchemaTools(input.request.tools) }),
       sessionId: input.sessionId },
   };

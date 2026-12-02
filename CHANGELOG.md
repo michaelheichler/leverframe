@@ -6,6 +6,12 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-12-02
+
+### Fixed
+
+- Antigravity adapts a stock harness sentence that caused Google to return HTTP 429 for subagent requests. The equivalent wording preserves the external-content instruction rule, ADW guidance and surrounding context. User messages, tool data and quoted examples remain intact.
+
 ## [0.5.11] - 2026-12-02
 
 ### Fixed
