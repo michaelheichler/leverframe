@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { startProxyCatalog, type ProxyRoute } from '../src/proxy.js';
 import { useIsolatedTestHome } from './isolated-test-home.js';
@@ -50,7 +51,8 @@ async function proxySignedToolCycle(input: { port: number; token: string; modelI
     max_tokens: 128, stream: false,
   }, input.sessionId);
   const firstBody = JSON.parse(first.body) as { content: Array<{ type: string; id?: string; name?: string; input?: unknown }> };
-  const toolCall = firstBody.content.find(item => item.type === 'tool_use')!;
+  const toolCall = firstBody.content.find(item => item.type === 'tool_use');
+  if (!toolCall) throw new Error(`Proxy returned no tool call: ${first.body}`);
   const second = await postMessage(input.port, input.token, {
     model: input.modelId,
     messages: [
@@ -73,9 +75,10 @@ function signedToolReplies(signature: string): [unknown, unknown] {
 }
 
 describe('Leverframe Antigravity proxy', () => {
+  // Principle: Mock only at the edge.
   it('passes harness instructions and user work through the subscription model route', async () => {
     resolveAntigravityAuth.mockResolvedValue({
-      accessToken: 'account-a-token', accountId: 'account-a', projectId: 'project-a',
+      accessToken: randomUUID(), accountId: 'account-a', projectId: 'project-a',
     });
     let outboundBody: Record<string, unknown> | undefined;
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
@@ -119,9 +122,10 @@ describe('Leverframe Antigravity proxy', () => {
 });
 
 describe('Antigravity proxy tool continuation', () => {
+  // Principle: Mock only at the edge.
   it('replays signed tool history through a later Antigravity subscription request', async () => {
     resolveAntigravityAuth.mockResolvedValue({
-      accessToken: 'account-a-token', accountId: 'account-a', projectId: 'project-a',
+      accessToken: randomUUID(), accountId: 'account-a', projectId: 'project-a',
     });
     const requests: Array<Record<string, unknown>> = [];
     const signature = 'g'.repeat(4096);
@@ -165,9 +169,10 @@ describe('Antigravity proxy tool continuation', () => {
 });
 
 describe('Antigravity proxy system-message ordering', () => {
-  it('hoists a late system message without losing prior user and assistant history', async () => {
+  // Principle: Mock only at the edge.
+  it('keeps a late system message in place as a user reminder after prior history', async () => {
     resolveAntigravityAuth.mockResolvedValue({
-      accessToken: 'account-a-token', accountId: 'account-a', projectId: 'project-a',
+      accessToken: randomUUID(), accountId: 'account-a', projectId: 'project-a',
     });
     let outboundBody: Record<string, unknown> | undefined;
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
@@ -190,8 +195,7 @@ describe('Antigravity proxy system-message ordering', () => {
           { role: 'system', content: 'Late harness instruction.' },
           { role: 'user', content: 'Current user turn.' },
         ],
-        max_tokens: 128,
-        stream: false,
+        max_tokens: 128, stream: false,
       });
       const envelopeRequest = outboundBody?.['request'] as {
         systemInstruction?: { parts?: Array<{ text?: string }> };
@@ -200,15 +204,13 @@ describe('Antigravity proxy system-message ordering', () => {
       const instructions = envelopeRequest?.systemInstruction?.parts?.map(part => part.text).join('\n') ?? '';
 
       expect(response.status).toBe(200);
-      expect(instructions).toContain('Primary harness instruction.');
-      expect(instructions).toContain('Late harness instruction.');
-      expect(instructions.indexOf('Primary harness instruction.'))
-        .toBeLessThan(instructions.indexOf('Late harness instruction.'));
+      expect(instructions).toBe('Primary harness instruction.');
       expect(envelopeRequest?.contents?.map(message => ({
         role: message.role, text: message.parts?.map(part => part.text).join('\n'),
       }))).toEqual([
         { role: 'user', text: 'Earlier user turn.' },
         { role: 'model', text: 'Earlier assistant response.' },
+        { role: 'user', text: '<system-reminder>\nLate harness instruction.\n</system-reminder>' },
         { role: 'user', text: 'Current user turn.' },
       ]);
       expect(fetchImpl).toHaveBeenCalledTimes(1);

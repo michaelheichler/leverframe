@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateText, streamText } from 'ai';
+import { generateText, streamText, type LanguageModel, type ModelMessage } from 'ai';
 import { createAntigravityLanguageModel } from '../src/antigravity/provider.js';
 import { useIsolatedTestHome } from './isolated-test-home.js';
 
@@ -9,93 +9,84 @@ vi.mock('../src/antigravity/auth.js', () => ({ resolveAntigravityAuth }));
 useIsolatedTestHome('leverframe-antigravity-system-messages');
 afterEach(() => vi.resetAllMocks());
 
-function conversationMessages() {
-  return [
-    { role: 'user' as const, content: 'First user turn.' },
-    { role: 'assistant' as const, content: 'Prior assistant response.' },
-    { role: 'system' as const, content: 'Late harness instruction.' },
-    { role: 'user' as const, content: 'Current user turn.' },
-  ];
+const reply = { response: {
+  candidates: [{ content: { role: 'model', parts: [{ text: 'Answer preserved.' }] }, finishReason: 'STOP' }],
+} };
+
+const modes = [
+  {
+    mode: 'generateText',
+    respond: () => Response.json(reply),
+    send: async (model: LanguageModel, messages: ModelMessage[]) => (await generateText({
+      model, allowSystemInMessages: true, system: 'Initial harness instruction.', messages,
+    })).text,
+  },
+  {
+    mode: 'streamText',
+    respond: () => new Response(`data: ${JSON.stringify(reply)}\n\ndata: [DONE]\n\n`, {
+      headers: { 'content-type': 'text/event-stream' },
+    }),
+    send: async (model: LanguageModel, messages: ModelMessage[]) => await streamText({
+      model, allowSystemInMessages: true, system: 'Initial harness instruction.', messages,
+    }).text,
+  },
+];
+
+interface OutboundRequest {
+  systemInstruction: { parts: Array<{ text: string }> };
+  contents: Array<{ role: string; parts: Array<{ text: string }> }>;
 }
 
-function captureRequest(requests: Array<Record<string, unknown>>) {
-  return async (_input: RequestInfo | URL, init?: RequestInit) => {
-    requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-    return Response.json({ response: {
-      candidates: [{ content: { role: 'model', parts: [{ text: 'Answer preserved.' }] }, finishReason: 'STOP' }],
-    } });
-  };
-}
-
-function requestParts(request: Record<string, unknown>) {
-  const body = request['request'] as {
-    systemInstruction?: { parts?: Array<{ text?: string }> };
-    contents?: Array<{ role?: string; parts?: Array<{ text?: string }> }>;
-  } | undefined;
-  return {
-    instructions: body?.systemInstruction?.parts?.map(part => part.text).join('\n') ?? '',
-    contents: body?.contents?.map(message => ({ role: message.role, text: message.parts?.map(part => part.text).join('\n') })) ?? [],
-  };
-}
-
-describe('Antigravity system-message normalization for generateText', () => {
-  it('keeps instructions and prior conversation when a system message follows assistant content', async () => {
-    resolveAntigravityAuth.mockResolvedValue({ accessToken: 'token-a', accountId: 'account-a', projectId: 'project-a' });
-    const requests: Array<Record<string, unknown>> = [];
-    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(captureRequest(requests));
-    const model = createAntigravityLanguageModel({ modelId: 'gemini-3.1-pro-high', expectedAccountId: 'account-a', fetchImpl });
-
-    const result = await generateText({
-      model,
-      allowSystemInMessages: true,
-      system: 'Initial harness instruction.',
-      messages: conversationMessages(),
-    });
-    const outbound = requestParts(requests[0]!);
-
-    expect(result.text).toBe('Answer preserved.');
-    expect(outbound.instructions).toContain('Initial harness instruction.');
-    expect(outbound.instructions).toContain('Late harness instruction.');
-    expect(outbound.instructions.indexOf('Initial harness instruction.'))
-      .toBeLessThan(outbound.instructions.indexOf('Late harness instruction.'));
-    expect(outbound.contents).toEqual([
-      { role: 'user', text: 'First user turn.' },
-      { role: 'model', text: 'Prior assistant response.' },
-      { role: 'user', text: 'Current user turn.' },
-    ]);
+function modelCapturingRequests(respond: () => Response) {
+  resolveAntigravityAuth.mockResolvedValue({ accessToken: 'token-a', accountId: 'account-a', projectId: 'project-a' });
+  const requests: OutboundRequest[] = [];
+  const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+    requests.push((JSON.parse(String(init?.body)) as { request: OutboundRequest }).request);
+    return respond();
   });
-});
+  const model = createAntigravityLanguageModel({ modelId: 'gemini-3.1-pro-high', expectedAccountId: 'account-a', fetchImpl });
+  return { model, requests };
+}
 
-describe('Antigravity system-message normalization for streamText', () => {
-  it('keeps instructions and prior conversation when a system message follows assistant content', async () => {
-    resolveAntigravityAuth.mockResolvedValue({ accessToken: 'token-a', accountId: 'account-a', projectId: 'project-a' });
-    const requests: Array<Record<string, unknown>> = [];
-    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
-      requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-      return new Response('data: {"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"Answer preserved."}]},"finishReason":"STOP"}]} }\n\ndata: [DONE]\n\n', {
-        headers: { 'content-type': 'text/event-stream' },
-      });
-    });
-    const model = createAntigravityLanguageModel({ modelId: 'gemini-3.1-pro-high', expectedAccountId: 'account-a', fetchImpl });
+const firstTurn: ModelMessage[] = [
+  { role: 'system', content: 'Second leading instruction.' },
+  { role: 'user', content: 'First user turn.' },
+];
+const secondTurn: ModelMessage[] = [
+  ...firstTurn,
+  { role: 'assistant', content: 'Prior assistant response.' },
+  { role: 'system', content: 'Late harness instruction.' },
+  { role: 'user', content: 'Current user turn.' },
+];
 
-    const result = streamText({
-      model,
-      allowSystemInMessages: true,
-      system: 'Initial harness instruction.',
-      messages: conversationMessages(),
-    });
-    const text = await result.text;
-    const outbound = requestParts(requests[0]!);
+describe.each(modes)('Antigravity system messages for $mode', ({ respond, send }) => {
+  // Principle: Mock only at the edge.
+  it('keeps leading instructions as system and a late one in place as a user reminder', async () => {
+    const { model, requests } = modelCapturingRequests(respond);
+
+    const text = await send(model, secondTurn);
 
     expect(text).toBe('Answer preserved.');
-    expect(outbound.instructions).toContain('Initial harness instruction.');
-    expect(outbound.instructions).toContain('Late harness instruction.');
-    expect(outbound.instructions.indexOf('Initial harness instruction.'))
-      .toBeLessThan(outbound.instructions.indexOf('Late harness instruction.'));
-    expect(outbound.contents).toEqual([
-      { role: 'user', text: 'First user turn.' },
-      { role: 'model', text: 'Prior assistant response.' },
-      { role: 'user', text: 'Current user turn.' },
-    ]);
+    expect(requests.map(request => ({ instructions: request.systemInstruction.parts, contents: request.contents }))).toEqual([{
+      instructions: [{ text: 'Initial harness instruction.' }, { text: 'Second leading instruction.' }],
+      contents: [
+        { role: 'user', parts: [{ text: 'First user turn.' }] },
+        { role: 'model', parts: [{ text: 'Prior assistant response.' }] },
+        { role: 'user', parts: [{ text: '<system-reminder>\nLate harness instruction.\n</system-reminder>' }] },
+        { role: 'user', parts: [{ text: 'Current user turn.' }] },
+      ],
+    }]);
+  });
+
+  // Principle: Mock only at the edge.
+  it('extends the previous request prefix when a late system message arrives', async () => {
+    const { model, requests } = modelCapturingRequests(respond);
+
+    await send(model, firstTurn);
+    await send(model, secondTurn);
+    const [first, second] = requests as [OutboundRequest, OutboundRequest];
+
+    expect(second.contents.slice(0, first.contents.length)).toEqual(first.contents);
+    expect(second.systemInstruction).toEqual(first.systemInstruction);
   });
 });

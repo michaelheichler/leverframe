@@ -6,6 +6,10 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+### Fixed
+
+- Antigravity keeps a system message that arrives mid-conversation at its position as a marked reminder. It no longer moves to the front, where it changed the cached start of the prompt.
+
 ## [0.5.12] - 2026-12-02
 
 ### Fixed

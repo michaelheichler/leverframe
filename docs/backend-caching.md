@@ -187,6 +187,12 @@ Release verification passed 4,511 tests across 504 passing test files. Ten exist
 
 The installed Leverframe bundle matches the verified local build. The fresh account registry includes Neon Low, Medium, High and XHigh, plus Carbon Low, Medium and High. Saved aliases neon and carbon use High as their default and expose each available effort through the local login patch. Selecting an effort changes the upstream variant while retaining the alias. No inference request ran during this verification, so actual subscription cache-hit rates remain unmeasured.
 
+## Antigravity late system messages (December 3, 2026)
+
+The tux log recorded 373 Neon requests on December 2 and 3. They read 74.3% and 62.1% of input tokens from cache. An offline replay showed that a late system message changed `systemInstruction`. The adapter now keeps that message at its position as a `<system-reminder>` user message, so the earlier prompt stays the same. The replay confirms the stable prefix. Live cache reads after this change are still unmeasured.
+
+A tool added mid-session still changes the tool list. The [agy backend plan](superpowers/plans/2026-12-03-antigravity-agy-backend.md) tracks the remaining work.
+
 ## Keychain repeated-read correction
 
 A stable chunked credential read previously made 2N+5 native password reads for N chunks. The helper now reuses each native value within one read or peek operation. Writes and deletions invalidate that value before verification. Separate helper invocations still read fresh state. Evidence-store initialization also reuses its derived key and store within the process, with eight bounded cache entries and failed-initialization eviction. These changes remove repeated authentication work. Provider credentials keep their existing storage and Keychain permissions.

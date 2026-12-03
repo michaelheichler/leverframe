@@ -1,5 +1,5 @@
 import { createGoogle } from '@ai-sdk/google';
-import type { LanguageModelV4Usage, SharedV4ProviderMetadata } from '@ai-sdk/provider';
+import type { LanguageModelV4Prompt, LanguageModelV4Usage, SharedV4ProviderMetadata } from '@ai-sdk/provider';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { resolveAntigravityAuth } from './auth.js';
 import { createAntigravityFetch } from './backend.js';
@@ -24,6 +24,14 @@ function withReportedCacheUsage<T extends {
       leverframeCacheUsage: { ...providerMetadata?.leverframeCacheUsage, totalInputTokens },
     },
   };
+}
+
+/** Because Google caches by prefix and only accepts leading system messages. */
+function lateSystemAsReminders(prompt: LanguageModelV4Prompt): LanguageModelV4Prompt {
+  const conversationStart = prompt.findIndex(message => message.role !== 'system');
+  return prompt.map((message, index) => message.role !== 'system' || conversationStart < 0 || index < conversationStart
+    ? message
+    : { role: 'user', content: [{ type: 'text', text: `<system-reminder>\n${message.content}\n</system-reminder>` }] });
 }
 
 export function createAntigravityLanguageModel(input: {
@@ -57,10 +65,7 @@ export function createAntigravityLanguageModel(input: {
         return {
           ...params,
           ...(typeof effort === 'string' ? { headers: { ...params.headers, [ANTIGRAVITY_EFFORT_HEADER]: effort } } : {}),
-          prompt: [
-            ...params.prompt.filter(message => message.role === 'system'),
-            ...params.prompt.filter(message => message.role !== 'system'),
-          ],
+          prompt: lateSystemAsReminders(params.prompt),
         };
       },
       wrapGenerate: async ({ doGenerate }) => withReportedCacheUsage(await doGenerate()),
