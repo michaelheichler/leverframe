@@ -1,5 +1,7 @@
 # Antigravity subscription integration direction
 
+Update, December 3, 2026: the owner overruled the ban on a Google CLI. The `agy` backend follows [this plan](superpowers/plans/2026-12-03-antigravity-agy-backend.md). The text below describes the older direct route.
+
 Implementation direction, 2026-10-31. The main checkout now contains the adapter and deterministic fixtures. See [verification status](ANTIGRAVITY-VERIFICATION.md) for remaining interactive checks.
 
 ## Intent and confirmed requirements

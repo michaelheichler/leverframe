@@ -34,6 +34,8 @@ import {
 } from '../copilot/models.js';
 import { COPILOT_API_BASE_URL, fetchCopilotModels } from '../copilot/backend.js';
 import { refreshAntigravityProviderModels } from '../antigravity/refresh-models.js';
+import { refreshAgyProviderModels } from '../antigravity-cli/register.js';
+import { AGY_PROVIDER_ID } from '../antigravity-cli/types.js';
 import { refreshConfiguredAccounts } from './account-discovery.js';
 import { accountModelsCache } from './account-cache.js';
 
@@ -433,6 +435,7 @@ export async function refreshProviderModels(
       return { id: providerId, name: configured.name, ok: false,
         reason: `This OpenAI OAuth entry has retired. Run leverframe providers auth ${OPENAI_CHATGPT_PLAN_PROVIDER_ID}.` };
     }
+    if (providerId === AGY_PROVIDER_ID) return await refreshAgyProviderModels(configured, scheduled);
     if (configured && ((configured.accounts?.length ?? 0) > 1 || configured.accounts?.some(account => account.name || account.tag))) {
       return await refreshConfiguredAccounts(configured, (source, key) => source.authType === 'oauth'
         ? discoverOAuthProviderModels(source, key) : discoverApiProviderModels(source, key), scheduled);

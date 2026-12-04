@@ -123,6 +123,7 @@ export interface InferenceResponseErrorLogEntry {
   errorContent?: string;
   isRetryable?: boolean;
   attemptCount?: number;
+  retryAfterMs?: number;
   completion?: SdkCompletionDiagnostic;
 }
 
@@ -331,6 +332,7 @@ export function writeInferenceResponseErrorLog(
   entry: InferenceResponseErrorLogEntry,
 ): void {
   const completion = completionDiagnosticForLog(entry.completion);
+  const retryAfterMs = nonNegativeInteger(entry.retryAfterMs);
   writeSecureLogLine(path, JSON.stringify({
     timestamp: new Date().toISOString(),
     event: 'upstream_error',
@@ -341,6 +343,7 @@ export function writeInferenceResponseErrorLog(
     statusCode: entry.statusCode,
     ...(entry.isRetryable !== undefined ? { isRetryable: entry.isRetryable } : {}),
     ...(entry.attemptCount !== undefined ? { attemptCount: entry.attemptCount } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs, resetAt: new Date(Date.now() + retryAfterMs).toISOString() } : {}),
     ...(entry.errorContent ? { errorContent: compactLogValueWithMarker(entry.errorContent, RESPONSE_ERROR_MAX) } : {}),
     ...(completion ? { completion } : {}),
   }));

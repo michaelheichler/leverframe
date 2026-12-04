@@ -1,3 +1,4 @@
+import { AGY_AGENT_TYPE_HEADER, AGY_PROVIDER_ID, AGY_SESSION_HEADER } from './antigravity-cli/types.js';
 import { OPENAI_CHATGPT_PLAN_BASE_URL, OPENAI_CHATGPT_PLAN_PROVIDER_ID } from './constants.js';
 import { OPENCODE_ZEN_BASE_URL, openCodeZenCredentialNotice, openCodeZenHeaders } from './opencode-zen.js';
 import { openCodeZenModelCatalog } from './registry/opencode-zen-models.js';
@@ -28,7 +29,7 @@ export interface ProviderTemplate {
   maxDispatches?: number;
   sdkMaxRetries?: number;
   requiresSdkChatCompletions?: boolean;
-  sessionHeaders?: (sessionId: string) => Record<string, string>;
+  sessionHeaders?: (sessionId: string, agentType?: string) => Record<string, string>;
   modelCatalog?: (baseUrl: string) => ProviderModelCatalog | undefined;
   credentialNotice?: (baseUrl: string | undefined, apiKey: string | null) => string | undefined;
 
@@ -56,6 +57,20 @@ export const PROVIDER_TEMPLATES: ProviderTemplate[] = [
     npm: '@ai-sdk/google',
     defaultBaseUrl: 'https://daily-cloudcode-pa.googleapis.com',
     signupUrl: 'https://antigravity.google',
+    modelSource: 'api-list',
+    supported: true,
+  },
+  {
+    id: AGY_PROVIDER_ID,
+    name: 'Google Antigravity CLI (agy)',
+    authType: 'none',
+    npm: '@ai-sdk/google',
+    defaultBaseUrl: 'https://antigravity.google',
+    signupUrl: 'https://antigravity.google',
+    sdkMaxRetries: 0,
+    sessionHeaders: (sessionId, agentType) => ({
+      [AGY_SESSION_HEADER]: sessionId, ...(agentType ? { [AGY_AGENT_TYPE_HEADER]: agentType } : {}),
+    }),
     modelSource: 'api-list',
     supported: true,
   },

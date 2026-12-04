@@ -180,6 +180,7 @@ describe('providers add menu', () => {
     vi.restoreAllMocks();
   });
 
+  // Principle: Use real instances of managed dependencies.
   it('offers OAuth providers first, then every addable API template', async () => {
     selectMock.mockResolvedValue('noop');
 
@@ -190,6 +191,7 @@ describe('providers add menu', () => {
       'oauth:openai-chatgpt-plan',
       'oauth:github-copilot',
       'oauth:antigravity',
+      'agy',
       `api:${ANTHROPIC_API_PROVIDER_ID}`,
       'api:kimi',
       'api:moonshot',
@@ -201,6 +203,7 @@ describe('providers add menu', () => {
     ]);
   });
 
+  // Principle: Use real instances of managed dependencies.
   it('hides already-configured templates from the add menu', async () => {
     const registry = emptyRegistry();
     registry.providers.push(openaiEntry());
@@ -215,6 +218,7 @@ describe('providers add menu', () => {
       'oauth:openai-chatgpt-plan',
       'oauth:github-copilot',
       'oauth:antigravity',
+      'agy',
       `api:${ANTHROPIC_API_PROVIDER_ID}`,
       'api:kimi',
       'api:moonshot',

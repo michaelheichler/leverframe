@@ -67,6 +67,7 @@ The ChatGPT plan uses the Codex device sign-in and the Codex backend again. Sign
 | ChatGPT plan | Device authorization through the Codex sign-in |
 | GitHub Copilot | Device authorization |
 | Google Antigravity, experimental | Browser OAuth |
+| Google Antigravity CLI (agy), experimental | The sign-in of the installed `agy` |
 | OpenAI | API key |
 | Anthropic API | API key, separate from the Claude subscription |
 | OpenCode Go | Subscription API key |

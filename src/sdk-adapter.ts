@@ -13,6 +13,7 @@ export {
   extractClaudeSessionId,
   claudeSessionPromptCacheKey,
   anthropicEffortFromRequest,
+  claudeAgentTypeHeader,
   openAiPromptCacheKey,
   supportsOpenAiPromptCacheBreakpoints,
   annotateToolNames,

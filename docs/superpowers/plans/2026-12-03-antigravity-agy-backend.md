@@ -165,6 +165,46 @@ Checks before each commit: `pnpm build`, `pnpm typecheck`, `pnpm lint`, `pnpm te
 
 Git-first assessment: the task adds a backend, so a revert does not solve it. The direct route spans several commits mixed with account-pool work. One removal commit is safer than reverting them.
 
+### Status, December 3, 2026, 17:50
+
+The code for T-201 to T-204, T-301 to T-303 and T-401 to T-403 exists. Its tests are in progress, so the boxes stay open. A live check in a temporary home added the provider, listed eight models with their efforts and received one Hydrogen answer. That turn reported 16,623 input tokens for a one-line prompt.
+
+Differences from the design above:
+
+- Tool calls appear as thinking lines, not answer text. A subagent result then stays free of them.
+- `agy` reports a used-up quota as answer text with `stopReason: end_turn`. The provider turns a turn that contains only such a notice into HTTP 429.
+- Leverframe passes Claude Code's system prompt through `systemPrompt.append`. Nobody has checked its effect on the answers.
+- `agy` keeps one saved conversation per Leverframe session in its own history.
+
+### Status, December 3, 2026, evening: gaps closed
+
+Two known gaps had a cause in the code.
+
+- A quota notice before a thought or a tool call went out as answer text. The stream now writes such a notice as a thinking line. A notice that ends the turn without token usage becomes HTTP 429 `RESOURCE_EXHAUSTED` when it names a quota or limit. Any other notice becomes HTTP 502. Leverframe reads the reset time from "Resets in 109h26m30s".
+- A restarted session lost earlier images, because the history went over as text. `agy acp` 1.5.23 offers `session/resume`, and a local check showed it works across processes without a model call. Leverframe now closes an idle session with `session/close` and resumes it on the next turn. The text history remains for compaction and rewind, and it now carries the images as image blocks.
+
+Process lifetime follows the `x-claude-code-agent-type` header that Claude Code sends. A `main` request keeps `agy` running for 15 minutes, since Google's cache is empty after that. A subagent request closes `agy` right after its turn. Leverframe remembers a closed session for 24 hours.
+
+Each `upstream_error` entry in `inference-requests.jsonl` now carries `retryAfterMs` and `resetAt` when the provider states a reset time.
+
+Not checked live: a resume after a real turn, and whether `systemPrompt.append` survives a resume.
+
+Two review rounds (Sol, then Luna) led to these fixes.
+
+- A notice that moved to a thinking line still fails the turn when agy reports no token counts. An empty usage object counts as no usage.
+- The history check covers answers and tool turns, not only user input. After each turn Leverframe remembers the hash of the answer `agy` streamed. An answer from another model in between forces the full history into a new session.
+- A request without a Claude Code session id runs once and shares no `agy` session.
+
+Known gaps, left open on purpose:
+
+- ACP has no output limit, so `max_tokens` from Claude Code has no effect on `agy`.
+- PDFs and images given by URL reach `agy` as a placeholder or not at all.
+- After a cancelled turn, `agy` keeps its own partial turn, as it does when a person presses Esc in `agy`.
+- The OpenAI chat route does not pass the agent type, so such a request keeps `agy` warm.
+- The thread table has no size limit. Entries expire after 24 hours.
+- Leverframe stops only the `agy` process. Nobody has checked whether `agy` stops its own tool processes.
+- Nobody has checked whether `inputTokens` from `agy` includes cached tokens.
+
 ## 5. Stale content
 
 | Place | Problem | Action |

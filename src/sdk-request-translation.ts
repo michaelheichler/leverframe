@@ -52,8 +52,17 @@ export interface TranslateRequestOptions {
   openAiOAuth?: boolean;
 
   claudeSessionId?: string;
+  claudeAgentType?: string;
 
   maxTools?: number;
+}
+
+const CLAUDE_AGENT_TYPE = /^[a-z_]{1,32}$/;
+
+/** Because Claude Code names the caller, such as main or subagent, in this header. */
+export function claudeAgentTypeHeader(value: string | string[] | undefined): string | undefined {
+  const agentType = Array.isArray(value) ? value[0] : value;
+  return agentType && CLAUDE_AGENT_TYPE.test(agentType) ? agentType : undefined;
 }
 
 export function claudeSessionPromptCacheKey(sessionId: string): string {
@@ -287,7 +296,7 @@ function openAiCacheSettings(npm: string, body: AnthropicRequest, options: Trans
 
 function sessionHeaders(options: TranslateRequestOptions | undefined, body: AnthropicRequest, sessionId?: string): Record<string, string> | undefined {
   const providerHeaders = resolveTemplateCapabilities(options?.reasoningMetadata)?.sessionHeaders;
-  if (providerHeaders && sessionId) return providerHeaders(sessionId);
+  if (providerHeaders && sessionId) return providerHeaders(sessionId, options?.claudeAgentType);
   const headers: Record<string, string> = {};
   if (options?.openAiOAuth && sessionId) headers['thread-id'] = claudeConversationThreadId(sessionId, body);
   if (options?.reasoningMetadata?.providerId === 'opencode-go' && sessionId) headers['x-opencode-session'] = sessionId;

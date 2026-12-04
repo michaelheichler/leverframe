@@ -5,7 +5,7 @@ import { getLatestMessagePreview, writeInferenceResponseLifecycleLog } from '../
 import { isOpenAiOAuth, maxToolsForNpm } from '../provider-factory.js';
 import { anthropicErrorType, clientFacingAnthropicStatus, formatUpstreamError, isContextLengthExceededError, isTerminalUsageLimitText, sdkUpstreamErrorDetails, sdkUpstreamResponseHeaders } from '../upstream-error.js';
 import { reportedContextWindow } from '../context-window.js';
-import { translateRequest as sdkTranslateRequest, streamAnthropicResponse, generateAnthropicResponse, anthropicEffortFromRequest, type AnthropicRequest, type AnthropicUsageTrace } from '../sdk-adapter.js';
+import { translateRequest as sdkTranslateRequest, streamAnthropicResponse, generateAnthropicResponse, anthropicEffortFromRequest, claudeAgentTypeHeader, type AnthropicRequest, type AnthropicUsageTrace } from '../sdk-adapter.js';
 import { applyExecutionHeaders, auditInference, auditSdkError, getOrInitLanguageModel, getResponseModelId, inferenceProvider } from './route-helpers.js';
 import { upstreamModelId } from './models.js';
 import { createTrackedSseResponse } from './sse-response.js';
@@ -47,12 +47,12 @@ export async function handleSdkAnthropicMessages(context: NativeRequestContext):
 }
 
 function prepareSdkRequest(context: NativeRequestContext) {
-  const { options, plog, body, model, requestId, claudeSessionId } = context;
+  const { req, options, plog, body, model, requestId, claudeSessionId } = context;
   const apiKey = model.apiKey ?? options.apiKey;
   auditInference(options, {
     requestId,
     modelId: body.model,
-    effort: anthropicEffortFromRequest(body as AnthropicRequest) ?? model.defaultEffort,
+    effort: anthropicEffortFromRequest(body as unknown as AnthropicRequest) ?? model.defaultEffort,
     claudeSessionId,
     provider: inferenceProvider(model),
     route: 'translated',
@@ -65,9 +65,10 @@ function prepareSdkRequest(context: NativeRequestContext) {
   }
   const openAiOAuth = isOpenAiOAuth(model.npm, model.authType, model.providerId);
   const params = sdkTranslateRequest(body as unknown as AnthropicRequest, model.npm!, {
-    defaultEffort: anthropicEffortFromRequest(body as AnthropicRequest) ? undefined : model.defaultEffort,
+    defaultEffort: anthropicEffortFromRequest(body as unknown as AnthropicRequest) ? undefined : model.defaultEffort,
     openAiOAuth,
     claudeSessionId,
+    claudeAgentType: claudeAgentTypeHeader(req.headers['x-claude-code-agent-type']),
     reasoningMetadata: {
       providerId: model.providerId, templateId: model.templateId,
       apiBaseUrl: model.apiBaseUrl,

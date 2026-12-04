@@ -11,7 +11,7 @@ import { ProviderRuntimeCache } from '../provider-runtime-cache.js';
 import { beginExecutionTracking, reconcileIncomingToolResults, ExecutionRecoveryBlockedError, EXECUTION_ID_HEADER, type ExecutionTrackingHandle } from '../execution-tracking.js';
 import { createRequestExecutionContext } from '../request-execution-context.js';
 import { resolveExecutionSessionKey } from '../execution-session-key.js';
-import { applyExecutionHeaders, auditInference, auditSdkError, executionCapabilities, extractOpenAiToolResults, getOrInitLanguageModel, getResponseModelId, inferenceProvider, lookupModel, openAiEffort, readJson, requestHeader, respondExecutionRecoveryBlocked, toDigestableMessages, type PLog } from './route-helpers.js';
+import { applyExecutionHeaders, auditInference, auditSdkError, executionCapabilities, extractOpenAiToolResults, getOrInitLanguageModel, getResponseModelId, hasModelId, inferenceProvider, lookupModel, openAiEffort, readJson, requestHeader, respondExecutionRecoveryBlocked, toDigestableMessages, type JsonBody, type ModelRequestBody, type PLog } from './route-helpers.js';
 import { supportsDirectOpenAIChatCompletions, upstreamModelId } from './models.js';
 import { validateOpenAiChatRoute } from './route-validation.js';
 import { createTrackedSseResponse } from './sse-response.js';
@@ -35,11 +35,12 @@ export async function handleOpenAIChatCompletions(
     return;
   }
 
-  const model = await validateOpenAiRoute(res, options, body);
-  if (!model) return;
+  const validated = await validateOpenAiRoute(res, options, body);
+  if (!validated) return;
+  const { model } = validated;
 
   const openAiRequestId = randomUUID();
-  const openAiTracking = startOpenAiTracking(req, res, body, model, openAiRequestId);
+  const openAiTracking = startOpenAiTracking(req, res, validated.body, model, openAiRequestId);
   if (!openAiTracking) return;
 
   const openAiClientAbort = new AbortController();
@@ -67,11 +68,11 @@ export async function handleOpenAIChatCompletions(
 
   try {
     if (supportsDirectOpenAIChatCompletions(model)) {
-      await relayOpenAiChat({ res, options, body, model, openAiTracking, openAiExecution }, req);
+      await relayOpenAiChat({ res, options, body: validated.body, model, openAiTracking, openAiExecution }, req);
       return;
     }
 
-    await executeOpenAiSdk({ res, options, body, model, openAiTracking, openAiExecution }, req, modelCache, plog, openAiClientAbort);
+    await executeOpenAiSdk({ res, options, body: validated.body, model, openAiTracking, openAiExecution }, req, modelCache, plog, openAiClientAbort);
   } catch (error) {
     openAiExecution.fail(error);
     openAiTracking.fail(undefined);
@@ -82,25 +83,25 @@ export async function handleOpenAIChatCompletions(
   }
 }
 
-async function validateOpenAiRoute(res: ServerResponse, options: ServerOptions, body: NonNullable<Awaited<ReturnType<typeof readJson>>>) {
+async function validateOpenAiRoute(res: ServerResponse, options: ServerOptions, body: JsonBody) {
   if (!Array.isArray(body.messages)) {
     sendJson(res, 400, { error: { message: 'messages must be an array', type: 'invalid_request_error' } });
     return null;
   }
   const model = lookupModel(res, options.catalog, body.model);
-  if (!model) return null;
+  if (!model || !hasModelId(body)) return null;
   const routeValidation = await validateOpenAiChatRoute(model);
   if (routeValidation) {
     sendJson(res, 400, { error: { message: routeValidation } });
     return null;
   }
-  return model;
+  return { body, model };
 }
 
 interface OpenAiRouteContext {
   res: ServerResponse;
   options: ServerOptions;
-  body: NonNullable<Awaited<ReturnType<typeof readJson>>>;
+  body: ModelRequestBody;
   model: NonNullable<ReturnType<typeof lookupModel>>;
   openAiTracking: ExecutionTrackingHandle;
   openAiExecution: ReturnType<typeof createRequestExecutionContext>;
@@ -151,7 +152,7 @@ async function relayOpenAiChat({ res, options, body, model, openAiTracking, open
   if (kind) {
     const pool = { providerId: model.providerId!, modelId: upstreamModelId(model), billingType: model.authType === 'oauth' ? 'oauth' as const : 'api' as const };
     await dispatchOpenAiDirectPool({ res, model, kind,
-      sessionId: extractClaudeSessionId(body, requestHeader(req, 'x-claude-code-session-id')),
+      sessionId: extractClaudeSessionId({ metadata: body.metadata }, requestHeader(req, 'x-claude-code-session-id')),
       onExhausted: () => { openAiExecution.fail(new Error('Account pool exhausted')); openAiTracking.fail(undefined); },
       onFailure: (status, errorContent) => {
         openAiExecution.fail(new Error(`Upstream returned HTTP ${status}`));
@@ -199,7 +200,7 @@ async function executeOpenAiSdk(
     });
     try {
       await dispatchOpenAiPool({ res, model, cache: modelCache, kind,
-        sessionId: extractClaudeSessionId(body, requestHeader(req, 'x-claude-code-session-id')),
+        sessionId: extractClaudeSessionId({ metadata: body.metadata }, requestHeader(req, 'x-claude-code-session-id')),
         onExhausted: () => {
           openAiExecution.fail(new Error('Account pool exhausted'));
           openAiTracking.fail(undefined);

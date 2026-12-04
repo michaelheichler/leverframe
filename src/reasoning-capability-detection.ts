@@ -1,5 +1,6 @@
 
 import { VERTEX_ANTHROPIC_NPM } from './constants.js';
+import { AGY_PROVIDER_ID } from './antigravity-cli/types.js';
 
 export type ReasoningMode = 'none' | 'internal-only' | 'controllable';
 export type ReasoningSource = 'provider-metadata' | 'provider-rule' | 'model-metadata' | 'none';
@@ -158,6 +159,10 @@ function openAiReasoningCapabilities(metadata?: ReasoningMetadata): ReasoningCap
   return metadataReasoningCapabilities(metadata, { kind: 'openai-reasoning-effort' });
 }
 
+function isAntigravityProvider(metadata: ReasoningMetadata | undefined): boolean {
+  return metadata?.providerId === 'antigravity' || metadata?.providerId === AGY_PROVIDER_ID;
+}
+
 function reportedEffort(metadata: ReasoningMetadata | undefined, effort: string): string | undefined {
   if (metadata?.reasoning === false) return undefined;
   const levels = reportedReasoningLevels(metadata);
@@ -217,7 +222,7 @@ export function getReasoningCapabilities(
   }
 
   if (npm === '@ai-sdk/google') {
-    if (metadata?.providerId === 'antigravity') return metadataReasoningCapabilities(metadata, { kind: 'antigravity-model-tier' });
+    if (isAntigravityProvider(metadata)) return metadataReasoningCapabilities(metadata, { kind: 'antigravity-model-tier' });
     return googleReasoningCapabilities(metadata);
   }
 
@@ -293,7 +298,7 @@ export function effortProviderOptions(
   }
 
   if (npm === '@ai-sdk/google') {
-    if (metadata?.providerId === 'antigravity') return reportedEffort(metadata, effort) ? { antigravity: { effort } } : undefined;
+    if (isAntigravityProvider(metadata)) return reportedEffort(metadata, effort) ? { antigravity: { effort } } : undefined;
     return googleReasoningCapabilities(metadata).levels.includes(effort)
       ? { google: { thinkingConfig: { thinkingLevel: effort, includeThoughts: true } } }
       : undefined;

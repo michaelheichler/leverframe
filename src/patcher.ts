@@ -20,6 +20,7 @@ import type { CachedModel, RegistryProvider } from './registry/types.js';
 import { runPatchCommandV2, runLaunchPatchCheckV2 } from './patch-reconcile.js';
 import { diagnosePatchV2, formatPatchDiagnosticsText, type PatchDiagnosticsReport } from './patch-diagnostics.js';
 import type { ClaudeInstallation } from './claude-installation.js';
+import { AGY_PROVIDER_ID } from './antigravity-cli/types.js';
 
 export interface PatchManifest {
   binaryPath: string;
@@ -128,7 +129,7 @@ function buildPatchModelMeta(
 
 export function reasoningEffortForPatch(provider: RegistryProvider, model: CachedModel): PatchScriptEffort | undefined {
   const npm = model.npm ?? provider.api.npm;
-  if (provider.id === 'antigravity' && model.modelFormat === 'cloud-code') {
+  if ((provider.id === 'antigravity' || provider.id === AGY_PROVIDER_ID) && model.modelFormat === 'cloud-code') {
     const levels = model.supportedReasoningEfforts;
     if (!levels?.length) return undefined;
     const defaultLevel = model.defaultReasoningEffort;

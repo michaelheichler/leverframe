@@ -2,6 +2,8 @@
 import type { LanguageModel } from 'ai';
 import { createCopilotHttpLanguageModel } from './copilot/provider.js';
 import { createAntigravityLanguageModel } from './antigravity/provider.js';
+import { createAgyLanguageModel } from './antigravity-cli/provider.js';
+import { AGY_PROVIDER_ID } from './antigravity-cli/types.js';
 import { createBuiltinAnthropicModel, createBuiltinOpenAiModel } from './language-model-builtins.js';
 import { revalidateCustomEndpointUrl } from './registry/url-security.js';
 import { neutralClientHeaders } from './neutral-client-request.js';
@@ -101,6 +103,7 @@ export class EndpointUrlValidationError extends Error {
 export async function createLanguageModel(spec: ProviderModelSpec): Promise<LanguageModel> {
   spec = configureOpenCodeZen(spec);
   const { npm, modelId, apiKey, baseURL } = spec;
+  if (spec.providerId === AGY_PROVIDER_ID) return createAgyLanguageModel(modelId);
   if (spec.providerId === 'antigravity') {
     if (spec.authType !== 'oauth' || !spec.oauthAccountId) throw new TypeError('Antigravity requires subscription OAuth.');
     return createAntigravityLanguageModel({ modelId, expectedAccountId: spec.oauthAccountId, fetchImpl: spec.fetch,

@@ -6,6 +6,13 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+### Added
+
+- The provider menu offers Google Antigravity CLI (agy). Leverframe reads models and effort levels from the installed `agy`, and the scheduled refresh keeps them current. `agy` keeps the Google sign-in and runs its own tools with all permissions. Claude Code hooks and file checkpoints do not see those tool calls.
+- Google Antigravity CLI (agy) resumes its saved session after Leverframe closed `agy`, so earlier images and tool results stay in the history. The main conversation keeps `agy` running for 15 idle minutes. A subagent closes it right after its turn. A rebuilt history keeps earlier images as images.
+- A turn of Google Antigravity CLI (agy) that ends on a quota notice fails with HTTP 429 and the reset time. A notice before more work shows as a thinking line, not as answer text.
+- `upstream_error` entries in `inference-requests.jsonl` include `retryAfterMs` and `resetAt` when the provider names a reset time, such as a used-up Antigravity quota.
+
 ### Fixed
 
 - Antigravity keeps a system message that arrives mid-conversation at its position as a marked reminder. It no longer moves to the front, where it changed the cached start of the prompt.

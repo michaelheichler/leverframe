@@ -30,7 +30,8 @@ import { loadCheckpoint, type DigestableMessage } from '../execution-checkpoint.
 import { buildProviderCapabilities } from '../provider-capabilities.js';
 import { revalidateCustomEndpointUrl, type UrlSecurityResult } from '../registry/url-security.js';
 
-export type JsonBody = Record<string, any>;
+export type JsonBody = Record<string, unknown>;
+export type ModelRequestBody = JsonBody & { model: string };
 export type PLog = (msg: string | (() => string)) => void;
 
 export function auditInference(options: ServerOptions, entry: InferenceRequestLogEntry): void {
@@ -76,6 +77,7 @@ export function auditSdkError(
       errorContent: details?.errorContent ?? message,
       isRetryable: details?.isRetryable,
       attemptCount: details?.attemptCount,
+      retryAfterMs: details?.retryAfterMs,
       completion: details?.completion,
     });
   }
@@ -83,8 +85,9 @@ export function auditSdkError(
 }
 
 export function digestableMessageFrom(message: unknown): DigestableMessage | undefined {
-  if (!message || typeof message !== 'object' || typeof (message as JsonBody).role !== 'string') return undefined;
-  return { role: (message as JsonBody).role, content: (message as JsonBody).content ?? null };
+  if (!message || typeof message !== 'object') return undefined;
+  const { role, content } = message as JsonBody;
+  return typeof role === 'string' ? { role, content: content ?? null } : undefined;
 }
 
 export function toDigestableMessages(body: JsonBody): DigestableMessage[] {
@@ -181,16 +184,19 @@ export function openAiEffort(body: JsonBody): string | undefined {
   if (typeof body.reasoning_effort === 'string' && body.reasoning_effort.trim()) {
     return body.reasoning_effort.trim();
   }
-  const reasoning = body.reasoning;
-  if (reasoning && typeof reasoning === 'object' && typeof reasoning.effort === 'string' && reasoning.effort.trim()) {
-    return reasoning.effort.trim();
-  }
+  const effort = body.reasoning && typeof body.reasoning === 'object' ? (body.reasoning as JsonBody).effort : undefined;
+  if (typeof effort === 'string' && effort.trim()) return effort.trim();
   return undefined;
 }
 export async function revalidateEndpointUrl(url: string): Promise<UrlSecurityResult> {
   const isHttp = url.trim().toLowerCase().startsWith('http://');
   return revalidateCustomEndpointUrl(url, { allowInsecureLocal: isHttp });
 }
+// Because lookupModel answers HTTP 400 for any model that is not a string.
+export function hasModelId(body: JsonBody): body is ModelRequestBody {
+  return typeof body.model === 'string';
+}
+
 export function lookupModel(res: ServerResponse, catalog: ModelCatalog, modelId: unknown): ServerModelInfo | null {
   if (typeof modelId !== 'string') {
     sendJson(res, 400, { error: { message: 'Request body must include a model string' } });

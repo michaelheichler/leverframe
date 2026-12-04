@@ -22,6 +22,7 @@ import { isTransientSdkStreamFailure } from './proxy-retry.js';
 import { autoReplayMaxRetries } from './request-lifecycle.js';
 import {
   anthropicEffortFromRequest,
+  claudeAgentTypeHeader,
   extractClaudeSessionId,
   generateAnthropicResponse,
   translateRequest as sdkTranslateRequest,
@@ -202,7 +203,7 @@ function prepareProxySdk(state: ProxyMessageContext, openAiOAuth: boolean) {
 
 function translateProxySdk(state: ProxyMessageContext, sdkRequestBody: AnthropicRequest, openAiOAuth: boolean,
   claudeSessionId: string | undefined, route: ProxyRoute): SdkCallParams {
-  const { anthropicBody, clientWantsStream, context: { plog } } = state;
+  const { req, anthropicBody, clientWantsStream, context: { plog } } = state;
   const reasoningMetadata = proxyReasoningMetadata(route);
   const rejection = effortRejection(route, anthropicEffortFromRequest(sdkRequestBody), reasoningMetadata);
   if (rejection) throw rejection;
@@ -210,6 +211,7 @@ function translateProxySdk(state: ProxyMessageContext, sdkRequestBody: Anthropic
     defaultEffort: state.routingBound ? undefined : route.defaultReasoningEffort,
     openAiOAuth,
     claudeSessionId,
+    claudeAgentType: claudeAgentTypeHeader(req.headers['x-claude-code-agent-type']),
     maxTools: maxToolsForNpm(route.npm),
     reasoningMetadata,
   });
@@ -423,6 +425,7 @@ function respondProxySdkFailure(state: ProxyMessageContext, translationLifecycle
       errorContent: details?.errorContent??message,
       isRetryable: terminalUsageLimit? false:details?.isRetryable,
       attemptCount: details?.attemptCount,
+      retryAfterMs: details?.retryAfterMs,
       completion: details?.completion,
     });
   }

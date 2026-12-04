@@ -43,6 +43,8 @@ import { runProvidersAuth, runProvidersRefreshModels } from './providers-command
 import { runCustomEndpointAddFlow } from './providers-command-custom.js';
 import { runAccountManagement, runAccountPoolSettings } from './account-management-prompts.js';
 import { formatProviderAccounts } from './account-management.js';
+import { addAgyProvider } from './antigravity-cli/register.js';
+import { AGY_PROVIDER_ID } from './antigravity-cli/types.js';
 
 export async function runProvidersList(): Promise<number> {
   const entries = await resolveProvidersForDisplay();
@@ -152,6 +154,21 @@ async function runTemplateAddFlow(templateId: string): Promise<number> {
   return reportTemplateAddResult(template.name, result);
 }
 
+async function runAgyAddFlow(): Promise<number> {
+  const spinner = p.spinner();
+  spinner.start('Reading models from agy...');
+  try {
+    const { modelCount } = await addAgyProvider();
+    spinner.stop('');
+    logConnected('Google Antigravity CLI', modelCount);
+    return 0;
+  } catch (error) {
+    spinner.stop('');
+    p.log.error(error instanceof Error ? error.message : 'Could not add the Antigravity CLI.');
+    return 1;
+  }
+}
+
 function reportTemplateAddResult(name: string, result: AddTemplateResult): number {
   if (!result.added) {
     p.log.error(result.error ?? 'Could not add provider.');
@@ -179,7 +196,7 @@ function buildProvidersAddOptions(providers: import('./registry/types.js').Regis
   const options: AddMenuItem[] = [];
 
   for (const provider of providers) {
-    if (isRetiredOpenAiProvider(provider)) continue;
+    if (isRetiredOpenAiProvider(provider) || provider.id === AGY_PROVIDER_ID) continue;
     options.push({
       value: `account:${provider.id}`,
       label: `${provider.name}: add or manage accounts`,
@@ -195,6 +212,10 @@ function buildProvidersAddOptions(providers: import('./registry/types.js').Regis
       label: tpl.id === OPENAI_CHATGPT_PLAN_PROVIDER_ID ? 'ChatGPT plan (Codex device code)' : `Sign in with ${tpl.name} (OAuth)`,
       hint: tpl.id === 'antigravity' ? 'Browser sign-in, no API key needed' : 'OAuth device code, no API key needed',
     });
+  }
+
+  if (!configured.has(AGY_PROVIDER_ID)) {
+    options.push({ value: 'agy', label: 'Google Antigravity CLI (agy)', hint: 'Uses your agy sign-in, agy runs its own tools with all permissions' });
   }
 
   const apiTemplates = listAddableTemplates(configured);
@@ -225,6 +246,7 @@ export async function runProvidersAdd(): Promise<number> {
     await runAccountManagement(choice.slice('account:'.length));
     return 0;
   }
+  if (choice === 'agy') return runAgyAddFlow();
   if (choice.startsWith('oauth:')) return runProvidersAuth(choice.slice('oauth:'.length));
   if (choice.startsWith('api:')) return runTemplateAddFlow(choice.slice('api:'.length));
   return 0;

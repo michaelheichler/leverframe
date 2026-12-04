@@ -13,7 +13,7 @@ import { rememberConfiguredPool } from '../account-pool-dispatch.js';
 import { dispatchNativePool } from '../account-pool-native.js';
 import type { ServerOptions } from './router.js';
 import { applyExecutionHeaders, auditInference, attachAnthropicObserver, getResponseModelId, inferenceProvider, providerRuntimeRouteKey, requestHeader } from './route-helpers.js';
-import type { lookupModel, readJson, PLog } from './route-helpers.js';
+import type { lookupModel, ModelRequestBody, PLog } from './route-helpers.js';
 import { upstreamModelId } from './models.js';
 import { nativeUsageLogger } from '../native-usage-log.js';
 
@@ -23,7 +23,7 @@ export type NativeRequestContext = {
   options: ServerOptions;
   modelCache: ProviderRuntimeCache<LanguageModel>;
   plog: PLog;
-  body: NonNullable<Awaited<ReturnType<typeof readJson>>>;
+  body: ModelRequestBody;
   model: NonNullable<ReturnType<typeof lookupModel>>;
   requestId: string;
   claudeSessionId: string | undefined;
@@ -41,7 +41,7 @@ export async function handleNativeAnthropicMessages(context: NativeRequestContex
     auditInference(options, {
       requestId,
       modelId: body.model,
-      effort: anthropicEffortFromRequest(body as AnthropicRequest) ?? model.defaultEffort,
+      effort: anthropicEffortFromRequest(body as unknown as AnthropicRequest) ?? model.defaultEffort,
       claudeSessionId,
       provider: inferenceProvider(model),
       route: 'passthrough',
@@ -120,7 +120,7 @@ function prepareNativeRelay(context: NativeRequestContext) {
   auditInference(options, {
     requestId,
     modelId: body.model,
-    effort: anthropicEffortFromRequest(body as AnthropicRequest) ?? model.defaultEffort,
+    effort: anthropicEffortFromRequest(body as unknown as AnthropicRequest) ?? model.defaultEffort,
     claudeSessionId,
     provider: inferenceProvider(model),
     route: 'passthrough',

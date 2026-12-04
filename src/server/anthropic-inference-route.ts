@@ -24,6 +24,7 @@ import { attachRequestExecutionDisposal, wireClientDisconnectAbort } from '../re
 import {
   executionCapabilities,
   extractAnthropicToolResults,
+  hasModelId,
   inferenceProvider,
   lookupModel,
   readJson,
@@ -52,7 +53,7 @@ export async function handleAnthropicMessages(
   const claudeSessionIdHeader = Array.isArray(req.headers['x-claude-code-session-id'])
     ? req.headers['x-claude-code-session-id'][0]
     : req.headers['x-claude-code-session-id'];
-  const claudeSessionId = extractClaudeSessionId(body as AnthropicRequest, claudeSessionIdHeader);
+  const claudeSessionId = extractClaudeSessionId(body as unknown as AnthropicRequest, claudeSessionIdHeader);
   const executionSessionKey = resolveExecutionSessionKey({
     claudeSessionId,
     provider: inferenceProvider(model),
@@ -119,8 +120,8 @@ async function readAnthropicRoute(req: IncomingMessage, res: ServerResponse, opt
     return;
   }
   const model = lookupModel(res, options.catalog, body.model);
-  if (!model) {
-    plog(`model not found: ${body.model}`);
+  if (!model || !hasModelId(body)) {
+    plog(`model not found: ${String(body.model)}`);
     return;
   }
   if (model.npm === '@ai-sdk/anthropic' && (model.modelFormat === 'openai'
