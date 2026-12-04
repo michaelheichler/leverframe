@@ -102,7 +102,7 @@ Claude Code -- Messages API --> Leverframe proxy -- ACP, stdio --> agy acp --> G
 2. The catalog comes from `agy`. For each entry of the `model` option, Leverframe calls `session/set_config_option` and copies the reported `thought_level` values and default. No model names, effort tables, prefix filters or id parsing. The scheduled model refresh keeps the list current, as for ChatGPT and OpenCode.
 3. Each Claude conversation thread owns one `agy` session. Leverframe sends only the new user text. `agy` holds the history.
 4. `agy` runs its own tools. Leverframe shows each tool call as a short text line in the stream.
-5. Permissions always run as Turbo. Leverframe starts `agy acp --dangerously-skip-permissions`, which sets `always-proceed`. It keeps the session mode on `default` and never selects `auto`, so no reviewer model spends tokens. If `agy` still asks, because a user ask rule matches, Leverframe allows that one call. `agy` deny rules of the user stay in force. [Settings](https://antigravity.google/docs/settings)
+5. Permissions always run as Turbo. Leverframe starts `agy acp --dangerously-skip-permissions`, which auto-approves every tool permission request. Google's settings page names Turbo as the `always-proceed` tool permission and does not say that the flag sets it, so the match is by behavior. It keeps the session mode on `default` and never selects `auto`, so no reviewer model spends tokens. If `agy` still asks, because a user ask rule matches, Leverframe allows that one call. `agy` deny rules of the user stay in force. [Settings](https://antigravity.google/docs/settings)
 6. Compaction, rewind, edit or restart can break the match with the last known state. Leverframe then starts a new `agy` session and sends the history as one message.
 
 Feature limits to accept: `temperature`, `max_tokens` and forced `tool_choice` have no ACP field. Claude Code's file checkpoints and hooks do not see edits by `agy`. This provider has no account pool.
@@ -204,6 +204,39 @@ Known gaps, left open on purpose:
 - The thread table has no size limit. Entries expire after 24 hours.
 - Leverframe stops only the `agy` process. Nobody has checked whether `agy` stops its own tool processes.
 - Nobody has checked whether `inputTokens` from `agy` includes cached tokens.
+
+### Status, December 4, 2026: context limits, hardcoding and Turbo
+
+Probes ran against `agy` 1.5.24 without a prompt. Scripts and output are in `experiments/antigravity-agy-probe/` (`discovery_probe.py`, `resume_probe.py`, `mode_probe.py`).
+
+Findings:
+
+- Every `antigravity-cli` model has no context window. `src/antigravity-cli/catalog.ts:25` sets `contextWindowUnconfirmed: true`, and tux shows all eight models that way. `src/patcher.ts` then sends no `context` entry for these models, so Claude Code uses its built-in default window.
+- `agy` does report the window. The ACP notification `session/update` with `sessionUpdate: "usage_update"` carries `size`. The `agy` changelog says agy sends it when a session starts or reloads, after each model call, and after a model or thinking level change. `src/antigravity-cli/updates.ts` ignores it.
+- `agy` sends the value only when it changes. Measured sizes: Gemini 4 Neon, Carbon, Hydrogen and the three Orchestrators 1,048,576. Claude Opus 5.5 and Claude Sonnet 5.5 1,000,000. The thinking level did not change the size. The notification arrives after the `session/set_config_option` reply, so the discovery loop in `catalog.ts:38-41` cannot read it without waiting.
+- `session/resume` resets the model to the account default and sends that default's size again.
+- The `session/new` result has a `models` block with ids and names only, no limits.
+- An isolated `agy acp` run with `agentMode: "auto"` in its settings started the session in mode `default`. ACP sessions in 1.5.24 do not take the CLI agent mode. Leverframe never reads or sets the ACP `mode` option, so "never Auto" holds only through current `agy` behavior.
+- `agy acp` rejects `--settings`, and `_meta.antigravity` accepts only `systemPrompt.append`. The flag and the user's global `settings.json` are the only permission controls.
+
+Hardcoding outside `src/antigravity-cli/` (audit, checked by the lead):
+
+- The direct route drops every model whose id does not start with `gemini-` (`src/antigravity/models.ts:11`) and labels all models Gemini and Google (`:19`). T-502 removes this route.
+- Effort allow-lists ignore what the provider reports: `src/registry/anthropic-model-list.ts:4`, `src/reasoning-capability-detection.ts:46-47`, `src/patch-model-options.ts:7-8`. The last one matches the effort names Claude Code knows, so it may be a client constant.
+- Name rules decide features: `src/reasoning-capability-detection.ts:58-66`, `src/language-model-builtins.ts:38,65`, `src/openai-chatgpt-plan-transport.ts:13`, `src/constants.ts:59-61`, `src/free-models.ts:5`, `src/cli-switchyard-menu.ts:8-15`.
+- `src/data/model-incompatible.json` holds 42 static deny entries, loaded by `src/model-compatibility.ts:3`.
+
+### Phase 6: agy context limits and mode guard
+
+- [x] **T-601** Failing tests: discovery returns each model's `size` from `usage_update` as `contextWindow`, and a model without a fresh notification takes the last reported size. Files: `tests/antigravity-cli-catalog.test.ts`. Done when the tests fail for that reason.
+- [x] **T-602** Track the last `usage_update` size per discovery session and wait a bounded quiet period after each model switch. Files: `src/antigravity-cli/catalog.ts`, `src/antigravity-cli/process.ts`. Depends: T-601. Done when T-601 passes and a model stays unconfirmed when `agy` never sends a size.
+- [x] **T-603** Failing test, then fix: after `session/new` or `session/resume`, Leverframe switches a reported mode of `auto` or `plan` to `default` before the prompt. File: `src/antigravity-cli/threads.ts`. Done when the test passes and a `default` session sends no extra call.
+- [ ] **T-604** Optional, owner decision: read `usage_update` during turns and update a cached window that differs. Files: `src/antigravity-cli/updates.ts`, `src/antigravity-cli/register.ts`. Done when a changed size reaches the registry once.
+- [ ] **T-605** Live check on the MacBook and tux after install: refresh the provider and check the eight windows in `providers.json`. Depends: T-602.
+
+Status, December 4, 2026, evening: T-601 to T-603 are complete. Discovery also waits for the startup report from `session/new` before the first model. The 60 second limit applies to each discovery step, so a larger catalog does not time out, and a timeout cancels the size wait. Session cleanup has its own 10 second limit. Attribution still depends on timing, because ACP notifications carry no request id. The quiet period is 1,000 ms against a measured 0.22 s. T-604 would update a wrong window during turns. A live discovery against `agy` 1.5.24 gave the eight expected windows in 10.5 seconds.
+
+The hardcoding outside `src/antigravity-cli/` needs its own plan. The direct-route rows wait for T-502.
 
 ## 5. Stale content
 

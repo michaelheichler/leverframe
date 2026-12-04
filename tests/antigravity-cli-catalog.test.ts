@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { discoverAgyModels } from '../src/antigravity-cli/catalog.js';
+import { AgyContextSize } from '../src/antigravity-cli/context-size.js';
 import { AgyError, type AgyRpc } from '../src/antigravity-cli/types.js';
 
 interface ReportedModel {
@@ -32,12 +33,17 @@ function selectReportedModel(params: unknown) {
   return { configOptions: configOptionsFor(selected, reportedModels) };
 }
 
-function fakeAgy(overrides: Record<string, () => unknown> = {}) {
+const reportedSizes: Record<string, number | undefined> = {
+  'neon-id': 1_048_576, 'carbon-id': 1_048_576, 'hydrogen-id': undefined, 'zz/quasar:9': 1_000_000,
+};
+
+function fakeAgy(overrides: Record<string, () => unknown> = {}, sizes = reportedSizes) {
   const requests: unknown[] = [];
+  let selected = neon.value;
   const replies = new Map<string, (params: unknown) => unknown>(Object.entries({
     initialize: () => ({ protocolVersion: 1 }),
     'session/new': () => ({ sessionId: 'session-a', configOptions: configOptionsFor(neon, reportedModels) }),
-    'session/set_config_option': selectReportedModel,
+    'session/set_config_option': (params: unknown) => { selected = (params as { value: string }).value; return selectReportedModel(params); },
     'session/close': () => ({}),
     ...overrides,
   }));
@@ -50,7 +56,8 @@ function fakeAgy(overrides: Record<string, () => unknown> = {}) {
     close: () => {},
   };
   const deleteSession = async (sessionId: string) => { requests.push({ deleted: sessionId }); };
-  return { options: { rpc, cwd: '/work', deleteSession }, requests };
+  const settleContextSize = async () => { requests.push({ settled: selected }); return sizes[selected]; };
+  return { options: { rpc, cwd: '/work', deleteSession, settleContextSize }, requests };
 }
 
 function failWith(message: string) {
@@ -61,23 +68,23 @@ const cleanup = [{ method: 'session/close', params: { sessionId: 'session-a' } }
 
 describe('agy model discovery', () => {
   // Principle: Prefer output based tests.
-  it('lists every reported model with its own efforts in the order agy reports', async () => {
+  it('lists every reported model with its own efforts and context window in the order agy reports', async () => {
     const { options } = fakeAgy();
 
     const models = await discoverAgyModels(options);
 
-    const shared = { modelFormat: 'cloud-code', contextWindowUnconfirmed: true };
+    const shared = { modelFormat: 'cloud-code' };
     const thinking = { ...shared, reasoning: true };
     expect(models).toEqual([
-      { ...thinking, id: 'neon-id', upstreamModelId: 'neon-id', name: 'Gemini 4 Neon', supportedReasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' },
-      { ...thinking, id: 'carbon-id', upstreamModelId: 'carbon-id', name: 'Gemini 4 Carbon', supportedReasoningEfforts: ['minimal', 'low', 'medium'], defaultReasoningEffort: 'low' },
-      { ...shared, id: 'hydrogen-id', upstreamModelId: 'hydrogen-id', name: 'Hydrogen' },
-      { ...thinking, id: 'zz/quasar:9', upstreamModelId: 'zz/quasar:9', name: 'Quasar 9', supportedReasoningEfforts: ['ludicrous'], defaultReasoningEffort: 'ludicrous' },
+      { ...thinking, id: 'neon-id', upstreamModelId: 'neon-id', name: 'Gemini 4 Neon', contextWindow: 1_048_576, supportedReasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'high' },
+      { ...thinking, id: 'carbon-id', upstreamModelId: 'carbon-id', name: 'Gemini 4 Carbon', contextWindow: 1_048_576, supportedReasoningEfforts: ['minimal', 'low', 'medium'], defaultReasoningEffort: 'low' },
+      { ...shared, id: 'hydrogen-id', upstreamModelId: 'hydrogen-id', name: 'Hydrogen', contextWindowUnconfirmed: true },
+      { ...thinking, id: 'zz/quasar:9', upstreamModelId: 'zz/quasar:9', name: 'Quasar 9', contextWindow: 1_000_000, supportedReasoningEfforts: ['ludicrous'], defaultReasoningEffort: 'ludicrous' },
     ]);
   });
 
   // Principle: Mock only at the edge.
-  it('asks agy only for model settings, then closes and deletes its session', async () => {
+  it('asks agy only for model settings, drains the startup window, waits for each window before the next selection, then closes and deletes its session', async () => {
     const { options, requests } = fakeAgy();
 
     await discoverAgyModels(options);
@@ -88,9 +95,20 @@ describe('agy model discovery', () => {
     expect(requests).toEqual([
       { method: 'initialize', params: expect.any(Object) },
       { method: 'session/new', params: { cwd: '/work', mcpServers: [] } },
-      selectModel('neon-id'), selectModel('carbon-id'), selectModel('hydrogen-id'), selectModel('zz/quasar:9'),
+      { settled: 'neon-id' },
+      selectModel('neon-id'), { settled: 'neon-id' }, selectModel('carbon-id'), { settled: 'carbon-id' },
+      selectModel('hydrogen-id'), { settled: 'hydrogen-id' }, selectModel('zz/quasar:9'), { settled: 'zz/quasar:9' },
       ...cleanup,
     ]);
+  });
+
+  // Principle: Use a parameterized test for several inputs.
+  it.each([0, -1, 1.5, 2 ** 53])('keeps a model unconfirmed when its settled window is %s', async size => {
+    const { options } = fakeAgy({}, { ...reportedSizes, 'hydrogen-id': size });
+
+    const models = await discoverAgyModels(options);
+
+    expect(models[2]).toEqual({ id: 'hydrogen-id', upstreamModelId: 'hydrogen-id', name: 'Hydrogen', modelFormat: 'cloud-code', contextWindowUnconfirmed: true });
   });
 });
 
@@ -139,5 +157,61 @@ describe('agy session that cannot be deleted', () => {
     const discovery = discoverAgyModels({ ...options, deleteSession });
 
     await expect(discovery).rejects.toBe(selectionError);
+  });
+});
+
+const usageDelayMs = 220;
+const sizedModels = [
+  { value: 'neon-id', name: 'Gemini 4 Neon', size: 1_048_576 },
+  { value: 'opus-id', name: 'Claude Opus', size: 1_000_000 },
+  { value: 'carbon-id', name: 'Gemini 4 Carbon', size: 1_048_576 },
+  { value: 'sonnet-id', name: 'Claude Sonnet', size: 1_000_000 },
+  { value: 'orchestrator-id', name: 'Orchestrator', size: 1_000_000 },
+];
+
+function agyReportingSizeChanges(size: AgyContextSize) {
+  const models = sizedModels.map(({ value, name }) => ({ value, name }));
+  let lastReported: number | undefined;
+  const switchTo = (value: string) => {
+    const model = sizedModels.find(candidate => candidate.value === value);
+    if (!model) throw new Error(`agy does not know the model ${value}`);
+    if (model.size !== lastReported) {
+      const report = { update: { sessionUpdate: 'usage_update', used: 0, size: model.size } };
+      setTimeout(() => size.accept('session/update', report), usageDelayMs);
+    }
+    lastReported = model.size;
+    return { configOptions: [selectOption('model', value, models)] };
+  };
+  const replies: Record<string, (params: unknown) => unknown> = {
+    initialize: () => ({ protocolVersion: 1 }),
+    'session/new': () => ({ sessionId: 'session-a', ...switchTo('neon-id') }),
+    'session/set_config_option': params => switchTo((params as { value: string }).value),
+    'session/close': () => ({}),
+  };
+  const rpc: AgyRpc = {
+    call: async (method, params) => replies[method]?.(params),
+    notify: () => {},
+    close: () => {},
+  };
+  return rpc;
+}
+
+describe('agy model discovery with the context size agy reports only on change', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  // Principle: Prefer output based tests.
+  it('gives every model its own context window, including models that share the previous size', async () => {
+    const size = new AgyContextSize(1000);
+    const discovery = discoverAgyModels({
+      rpc: agyReportingSizeChanges(size), cwd: '/work', deleteSession: async () => {}, settleContextSize: () => size.settle(),
+    });
+
+    await vi.runAllTimersAsync();
+
+    const models = await discovery;
+    expect(models.map(({ id, contextWindow }) => ({ id, contextWindow }))).toEqual(
+      sizedModels.map(({ value, size: window }) => ({ id: value, contextWindow: window })),
+    );
   });
 });
