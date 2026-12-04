@@ -1,5 +1,6 @@
 import { AntigravityError, objectRecord } from '../antigravity/types.js';
 import { agyAnswerHash, type AgyTurnInput } from './history.js';
+import { agyModeCorrection } from './mode.js';
 import { startAgyAcp } from './process.js';
 import type { AgyRpc } from './types.js';
 import { agyAnswerChunk } from './updates.js';
@@ -23,6 +24,8 @@ export interface AgyTurnRequest {
   onUpdate: (params: unknown) => void;
   signal?: AbortSignal;
 }
+
+interface OpenedSession { sessionId: string; reply: unknown }
 
 interface LiveSession {
   agy: ReturnType<StartAgy>;
@@ -116,27 +119,34 @@ class AgyThread {
     });
     const setup = { cwd: request.cwd, mcpServers: [],
       ...(request.instructions ? { _meta: { antigravity: { systemPrompt: { append: request.instructions } } } } : {}) };
-    live.sessionId = (resumeId && await this.resume(agy.rpc, resumeId, setup, request.signal))
-      || await this.create(agy.rpc, setup);
+    const opened = (resumeId ? await this.resume(agy.rpc, resumeId, setup, request.signal) : undefined)
+      ?? await this.create(agy.rpc, setup);
+    live.sessionId = opened.sessionId;
+    await this.keepTurbo(agy.rpc, opened);
     if (live.sessionId !== resumeId) this.known = [];
     this.resumable = undefined;
     return live;
   }
 
-  private async resume(rpc: AgyRpc, sessionId: string, setup: object, signal?: AbortSignal): Promise<string | undefined> {
+  private async resume(rpc: AgyRpc, sessionId: string, setup: object, signal?: AbortSignal): Promise<OpenedSession | undefined> {
     try {
-      await rpc.call('session/resume', { sessionId, ...setup });
-      return sessionId;
+      return { sessionId, reply: await rpc.call('session/resume', { sessionId, ...setup }) };
     } catch (error) {
       if (signal?.aborted) throw error;
       return undefined;
     }
   }
 
-  private async create(rpc: AgyRpc, setup: object): Promise<string> {
-    const session = objectRecord(await rpc.call('session/new', setup));
-    if (typeof session?.sessionId !== 'string') throw new AntigravityError('agy returned no session.');
-    return session.sessionId;
+  private async create(rpc: AgyRpc, setup: object): Promise<OpenedSession> {
+    const reply = await rpc.call('session/new', setup);
+    const sessionId = objectRecord(reply)?.sessionId;
+    if (typeof sessionId !== 'string') throw new AntigravityError('agy returned no session.');
+    return { sessionId, reply };
+  }
+
+  private async keepTurbo(rpc: AgyRpc, opened: OpenedSession): Promise<void> {
+    const mode = agyModeCorrection(opened.reply);
+    if (mode) await rpc.call('session/set_config_option', { sessionId: opened.sessionId, configId: 'mode', value: mode });
   }
 
   private async select(live: LiveSession, request: AgyTurnRequest): Promise<void> {

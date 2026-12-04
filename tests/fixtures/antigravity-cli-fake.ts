@@ -8,19 +8,21 @@ type AgyEvent =
 
 export type AgyAnswer = (sendText: (text: string) => void) => unknown;
 export type AgyCallScript = Record<string, Array<'answer' | 'silent' | 'fail'>>;
+export type AgySessionReplies = Partial<Record<'session/new' | 'session/resume', object>>;
 
 export function textUpdate(sessionUpdate: string, text: string) {
   return { sessionId: 'session', update: { sessionUpdate, content: { type: 'text', text } } };
 }
 
-export function fakeAgyProcess(answer: AgyAnswer = () => ({ stopReason: 'end_turn' }), script: AgyCallScript = {}) {
+export function fakeAgyProcess(answer: AgyAnswer = () => ({ stopReason: 'end_turn' }), script: AgyCallScript = {}, sessionReplies: AgySessionReplies = {}) {
   const events: AgyEvent[] = [];
   let sessions = 0;
   const start: StartAgy = ({ cwd, onNotification }) => {
     events.push({ event: 'start', cwd });
     const sendText = (text: string) => onNotification('session/update', textUpdate('agent_message_chunk', text));
     const replies = new Map<string, () => unknown>([
-      ['session/new', () => ({ sessionId: `session-${++sessions}` })],
+      ['session/new', () => ({ ...sessionReplies['session/new'], sessionId: `session-${++sessions}` })],
+      ['session/resume', () => sessionReplies['session/resume'] ?? {}],
       ['session/prompt', () => answer(sendText)],
       ['silent', () => new Promise(() => {})],
       ['fail', () => { throw new AgyError('agy refused the call'); }],
@@ -48,5 +50,6 @@ export function fakeAgyProcess(answer: AgyAnswer = () => ({ stopReason: 'end_tur
   };
   const paramsOf = (method: string) => events.flatMap(item => 'method' in item && item.method === method ? [item.params] : []);
   const lifecycle = () => events.flatMap(item => 'method' in item ? [] : [item.event]);
-  return { start, events, paramsOf, lifecycle };
+  const calls = () => events.flatMap(item => item.event === 'call' ? [{ method: item.method, params: item.params }] : []);
+  return { start, events, paramsOf, lifecycle, calls };
 }

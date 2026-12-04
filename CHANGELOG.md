@@ -16,6 +16,7 @@ This changelog records notable changes to Leverframe.
 ### Fixed
 
 - Google Antigravity CLI (agy) models carry the context window that `agy` reports. Gemini 4 models report 1,048,576 tokens and Claude Opus 5.5 reports 1,000,000. Claude Code no longer falls back to its default window for them. Refresh the provider once to load the windows.
+- Leverframe switches an `agy` session that starts in Auto or Plan mode to the default mode. Turbo permissions then stay in force, and no reviewer agent spends tokens.
 - Antigravity keeps a system message that arrives mid-conversation at its position as a marked reminder. It no longer moves to the front, where it changed the cached start of the prompt.
 
 ## [0.5.12] - 2026-12-02

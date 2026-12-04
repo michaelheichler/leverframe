@@ -48,6 +48,56 @@ describe('agy session of one thread', () => {
   });
 });
 
+function modeReply(currentValue: string) {
+  const options = ['default', 'accept-edits', 'auto', 'plan'].map(value => ({ value, name: value }));
+  return { configOptions: [{ id: 'mode', name: 'mode', type: 'select', currentValue, options }] };
+}
+
+const setOption = (sessionId: string, configId: string, value: string) =>
+  ({ method: 'session/set_config_option', params: { sessionId, configId, value } });
+const initialize = { method: 'initialize', params: expect.any(Object) };
+
+describe('agy session mode', () => {
+  // Principle: Mock only at the edge.
+  it('switches a new session reported in auto to default before the model and the prompt', async () => {
+    const agy = fakeAgyProcess(undefined, {}, { 'session/new': modeReply('auto') });
+    const threads = new AgyThreads(agy.start);
+
+    await threads.run('thread', request());
+
+    expect(agy.calls()).toEqual([
+      initialize, { method: 'session/new', params: { cwd: '/work', mcpServers: [] } },
+      setOption('session-1', 'mode', 'default'), setOption('session-1', 'model', 'model-a'),
+      { method: 'session/prompt', params: promptAfter(0, 'session-1') },
+    ]);
+  });
+
+  // Principle: Mock only at the edge.
+  it('switches a resumed session reported in plan to default before the model and the prompt', async () => {
+    const agy = fakeAgyProcess(undefined, {}, { 'session/new': modeReply('default'), 'session/resume': modeReply('plan') });
+    const threads = new AgyThreads(agy.start);
+    await threads.run('thread', request({ keepWarm: false }));
+
+    await threads.run('thread', request());
+
+    expect(agy.calls().slice(-4)).toEqual([
+      { method: 'session/resume', params: expect.objectContaining({ sessionId: 'session-1' }) },
+      setOption('session-1', 'mode', 'default'), setOption('session-1', 'model', 'model-a'),
+      { method: 'session/prompt', params: promptAfter(1, 'session-1') },
+    ]);
+  });
+
+  // Principle: Mock only at the edge.
+  it('leaves a session reported in default mode alone', async () => {
+    const agy = fakeAgyProcess(undefined, {}, { 'session/new': modeReply('default') });
+    const threads = new AgyThreads(agy.start);
+
+    await threads.run('thread', request());
+
+    expect(agy.paramsOf('session/set_config_option')).toEqual([{ sessionId: 'session-1', configId: 'model', value: 'model-a' }]);
+  });
+});
+
 describe('interrupted agy turns', () => {
   // Principle: Mock only at the edge.
   it('stops the process after a failed turn and starts a new session for the next one', async () => {
