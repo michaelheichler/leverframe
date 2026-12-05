@@ -4,7 +4,7 @@
 
 This changelog records notable changes to Leverframe.
 
-## [Unreleased]
+## [0.5.13] - 2026-12-05
 
 ### Added
 
