@@ -7,7 +7,7 @@ type AgyEvent =
   | { event: 'call' | 'notify'; method: string; params: unknown };
 
 export type AgyAnswer = (sendText: (text: string) => void) => unknown;
-export type AgyCallScript = Record<string, Array<'answer' | 'silent' | 'fail'>>;
+export type AgyCallScript = Record<string, Array<'answer' | 'silent' | 'fail' | AgyError>>;
 export type AgySessionReplies = Partial<Record<'session/new' | 'session/resume', object>>;
 
 export function textUpdate(sessionUpdate: string, text: string) {
@@ -34,7 +34,7 @@ export function fakeAgyProcess(answer: AgyAnswer = () => ({ stopReason: 'end_tur
     closed.catch(() => {});
     const reply = async (method: string) => {
       const step = script[method]?.shift() ?? 'answer';
-      return replies.get(step === 'answer' ? method : step)?.() ?? {};
+      return step instanceof AgyError ? Promise.reject(step) : replies.get(step === 'answer' ? method : step)?.() ?? {};
     };
     return {
       rpc: {

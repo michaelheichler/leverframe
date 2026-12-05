@@ -6,7 +6,9 @@ import { compatibleAntigravityInstructionText } from '../antigravity/instruction
 import { AntigravityError } from '../antigravity/types.js';
 import { leadingInstructions, nextAgyTurn } from './history.js';
 import { AgyThreads } from './threads.js';
-import { AGY_AGENT_TYPE_HEADER, AGY_PROVIDER_ID, AGY_SESSION_HEADER } from './types.js';
+import {
+  AGY_AGENT_TYPE_HEADER, AGY_AUTH_REQUIRED_CODE, AGY_PROVIDER_ID, AGY_SESSION_HEADER, AGY_SIGN_IN_MESSAGE, AgyError,
+} from './types.js';
 import { AgyTurnStream } from './updates.js';
 
 const WORKING_DIRECTORY = /^[\t ]*-?[\t ]*Primary working directory:[\t ]*(\S.*?)[\t ]*$/m;
@@ -32,6 +34,15 @@ function requestedEffort(options: LanguageModelV4CallOptions): string | undefine
   return typeof effort === 'string' && effort ? effort : undefined;
 }
 
+// Because Claude Code retries every 401 and the account pool blocks on 401, a missing agy sign-in is a final 403.
+function agyFailure(error: unknown): AntigravityError {
+  if (error instanceof AntigravityError) return error;
+  if (error instanceof AgyError && error.code === AGY_AUTH_REQUIRED_CODE) {
+    return new AntigravityError(error.message, 403, 'UNAUTHENTICATED', undefined, AGY_SIGN_IN_MESSAGE);
+  }
+  return new AntigravityError(error instanceof Error ? error.message : 'agy failed.');
+}
+
 async function streamTurn(options: LanguageModelV4CallOptions, modelId: string, threads: AgyThreads,
 ): Promise<ReadableStream<LanguageModelV4StreamPart>> {
   const instructions = leadingInstructions(options.prompt);
@@ -51,8 +62,7 @@ async function streamTurn(options: LanguageModelV4CallOptions, modelId: string, 
         }));
         if (!signal.aborted) controller.close();
       } catch (error) {
-        controller.error(signal.aborted ? signal.reason : error instanceof AntigravityError ? error
-          : new AntigravityError(error instanceof Error ? error.message : 'agy failed.'));
+        controller.error(signal.aborted ? signal.reason : agyFailure(error));
       }
     },
     cancel() { cancelled.abort(); },

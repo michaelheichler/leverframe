@@ -101,6 +101,18 @@ it('normalizes Antigravity quota errors into safe SDK status and retry metadata'
   expect(upstreamHttpStatus(error, formatUpstreamError(error))).toBe(429);
 });
 
+// Principle: Use a parameterized test for several inputs.
+it.each([
+  { case: 'without a public message', publicMessage: undefined, shown: 'Antigravity request failed.' },
+  { case: 'with a public message', publicMessage: 'Sign in on the host, then retry.', shown: 'Sign in on the host, then retry.' },
+])('shows the client a safe Antigravity error text $case', ({ publicMessage, shown }) => {
+  const error = new AntigravityError('raw upstream details', 401, 'UNAUTHENTICATED', undefined, publicMessage);
+
+  const details = sdkUpstreamErrorDetails(error);
+
+  expect(JSON.parse(details?.errorContent ?? 'null')).toEqual({ error: { message: shown, status: 'UNAUTHENTICATED' } });
+});
+
 describe('terminal usage limit surfacing', () => {
   const goUsageBody = JSON.stringify({
     type: 'error',

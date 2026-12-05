@@ -10,7 +10,8 @@ export const ANTIGRAVITY_SESSION_HEADER = 'x-leverframe-antigravity-session';
 export const ANTIGRAVITY_REQUEST_TIMEOUT_MS = 20_000;
 
 export class AntigravityError extends Error {
-  constructor(message: string, readonly statusCode = 502, readonly reason?: string, readonly retryAfterMs?: number) {
+  constructor(message: string, readonly statusCode = 502, readonly reason?: string, readonly retryAfterMs?: number,
+    readonly publicMessage?: string) {
     super(message);
     this.name = 'AntigravityError';
   }

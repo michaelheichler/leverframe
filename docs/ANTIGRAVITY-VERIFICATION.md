@@ -1,5 +1,13 @@
 # Antigravity implementation verification
 
+## agy sign-in loss and Neon 502, 2026-12-05
+
+Neon subagents on tux failed with "API Error: 502 Antigravity request failed." In session 5638c846, 7 of 26 launches failed up to 14:28 UTC, and 5 more failed between 16:01 and 16:11 UTC. Each failed agent made 12 requests in about 190 seconds. These were one first attempt and 11 Claude Code retries, and each request reached Leverframe and started its own `agy acp`. Every `agy` failed in about 100 ms with "Silent sign-in failed; session requests fail with auth_required" in its ACP log, before any model call.
+
+tux keeps the agy sign-in in two places. An `agy` started from SSH uses the file `~/.gemini/antigravity-cli/antigravity-oauth-token`, and the Leverframe proxy runs under claudeplus from SSH. A desktop `agy` uses KWallet. A desktop `agy` had run since 2026-12-04 20:06 CET on the replaced 1.5.24 binary. Its hourly token refresh wrote KWallet and deleted the token file. Google's issue tracker reports the same bug as issue #1798, and agy 1.5.25 lists the fix in its changelog. The log check covered 285 `agy acp` starts after 2026-12-04 20:54 CET. All 205 starts after a desktop token write failed. All 80 starts after an SSH-side token write passed.
+
+The owner stopped the old desktop `agy` on 2026-12-05. Leverframe now maps agy's documented JSON-RPC code -32000 to HTTP 403 with a sign-in message. A static read of the Claude Code 2.1.332 retry check showed three things. It retries a plain 401. Some OAuth checks retry a 401 before the check reads `x-should-retry`. It retries a 403 only when the message contains "OAuth token has been revoked". The account pool also acts only on 401, so a 403 leaves the agy account open. Leverframe pins no agy version or binary path.
+
 ## agy subagent 429 investigation, 2026-12-04
 
 Every Neon High subagent turn through the agy provider on tux failed. `agy` got HTTP 429 RESOURCE_EXHAUSTED from Google on its first call, retried eight times over about 150 seconds, and failed the turn. Leverframe then stored a rate limit without a reset time for the single `default` account. Claude Code retries in the next 60 seconds got "Account pool exhausted. Attempted: none" and never reached `agy`. `agy usage` showed 100 % of the weekly and five-hour Gemini limits left, and direct `agy` sessions had no 429.

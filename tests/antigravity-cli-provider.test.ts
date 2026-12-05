@@ -2,7 +2,10 @@ import { generateText } from 'ai';
 import { describe, expect, it } from 'vitest';
 import { createAgyLanguageModel } from '../src/antigravity-cli/provider.js';
 import { AgyThreads } from '../src/antigravity-cli/threads.js';
-import { AGY_AGENT_TYPE_HEADER, AGY_SESSION_HEADER } from '../src/antigravity-cli/types.js';
+import {
+  AGY_AGENT_TYPE_HEADER, AGY_SESSION_HEADER, AGY_SIGN_IN_MESSAGE, AgyError,
+} from '../src/antigravity-cli/types.js';
+import { sdkUpstreamErrorDetails } from '../src/upstream-error.js';
 import { fakeAgyProcess, type AgyAnswer } from './fixtures/antigravity-cli-fake.js';
 
 function modelWith(answer: AgyAnswer) {
@@ -135,5 +138,28 @@ describe('agy process after a call', () => {
     expect(agy.paramsOf('session/new')).toHaveLength(2);
     expect(agy.paramsOf('session/close')).toEqual([]);
     expect(agy.lifecycle()).toEqual(['start', 'start', 'stop', 'stop']);
+  });
+});
+
+async function failureWhenSessionRefused(code: number) {
+  const agy = fakeAgyProcess(undefined, { 'session/new': [new AgyError('agy refused the session', code)] });
+  const model = createAgyLanguageModel('model-a', new AgyThreads(agy.start));
+  const error = await generateText({ model, prompt: 'Hi' }).catch((failure: unknown) => failure);
+  const details = sdkUpstreamErrorDetails(error);
+  return { details, content: JSON.parse(details?.errorContent ?? 'null') as unknown };
+}
+
+describe('agy refusing a session', () => {
+  // Principle: Use a parameterized test for several inputs.
+  it.each([
+    { refusal: 'a missing sign-in (-32000)', code: -32000, statusCode: 403, isRetryable: false,
+      error: { message: AGY_SIGN_IN_MESSAGE, status: 'UNAUTHENTICATED' } },
+    { refusal: 'an internal error (-32603)', code: -32603, statusCode: 502, isRetryable: true,
+      error: { message: 'Antigravity request failed.' } },
+  ])('reports $refusal to the client with its status and retry advice', async ({ code, statusCode, isRetryable, error }) => {
+    const { details, content } = await failureWhenSessionRefused(code);
+
+    expect(details).toMatchObject({ statusCode, isRetryable });
+    expect(content).toEqual({ error });
   });
 });

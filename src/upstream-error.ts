@@ -77,7 +77,7 @@ function antigravityErrorDetails(error: AntigravityError, attemptCount: number):
   const retryAfterMs = error.retryAfterMs !== undefined && Number.isFinite(error.retryAfterMs)
     && error.retryAfterMs >= 0 && error.retryAfterMs <= 604_800_000
     ? error.retryAfterMs : undefined;
-  const data = { error: { message: 'Antigravity request failed.', ...(reason ? { status: reason } : {}) } };
+  const data = { error: { message: error.publicMessage ?? 'Antigravity request failed.', ...(reason ? { status: reason } : {}) } };
   return {
     statusCode,
     errorContent: JSON.stringify(data),

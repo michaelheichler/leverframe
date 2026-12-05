@@ -5,11 +5,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { APICallError } from 'ai';
 import { reserveAccount, type ReserveResult } from '../src/account-pool.js';
-import { AGY_PROVIDER_ID } from '../src/antigravity-cli/types.js';
+import { createAgyLanguageModel } from '../src/antigravity-cli/provider.js';
+import { AgyThreads } from '../src/antigravity-cli/threads.js';
+import { AGY_AUTH_REQUIRED_CODE, AGY_PROVIDER_ID, AgyError } from '../src/antigravity-cli/types.js';
 import { AntigravityError } from '../src/antigravity/types.js';
 import { savePreferences } from '../src/config.js';
 import type { ProxyRoute } from '../src/proxy.js';
 import { saveRegistry } from '../src/registry/io.js';
+import { fakeAgyProcess } from './fixtures/antigravity-cli-fake.js';
 
 const sdkMocks = vi.hoisted(() => ({ stream: vi.fn(), createModel: vi.fn() }));
 
@@ -199,6 +202,47 @@ it.each(OUTPUT_TIMINGS)('withholds the agy account after a 429 that carries a re
 // Principle: Act, then check the state of the system under test or its collaborators through the public API.
 it('withholds another provider account after a 429 without a reset before any output', async () => {
   failStreamWith([], throttleAfterPartialOutput());
+  sdkMocks.stream.mockImplementationOnce(async () => undefined);
+  await sendThroughProxy(kimiRoute());
+
+  const next = await reserveAccount({
+    pool: { providerId: 'kimi', modelId: 'model-fixture', billingType: 'api' },
+    accounts: [{ id: 'alpha', enabled: true }, { id: 'beta', enabled: true }],
+    balancing: false, now: Date.now(), statePath: poolStatePath(),
+  });
+
+  expect(next).toMatchObject({ kind: 'reserved', reservation: { accountId: 'beta' } });
+});
+
+async function agySignInFailure(): Promise<Error> {
+  const agy = fakeAgyProcess(undefined, { 'session/new': [new AgyError('Authentication required', AGY_AUTH_REQUIRED_CODE)] });
+  const model = createAgyLanguageModel('model-fixture', new AgyThreads(agy.start));
+  const { stream } = await model.doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'fixture' }] }] });
+  return stream.pipeTo(new WritableStream()).catch((failure: unknown) => failure) as Promise<Error>;
+}
+
+// Principle: Act, then check the state of the system under test or its collaborators through the public API.
+it('keeps the agy account open after agy reports a missing sign-in', async () => {
+  saveAgyProvider();
+  failStreamWith([], await agySignInFailure());
+  await sendThroughProxy(agyRoute());
+
+  const next = await nextAgyReservation();
+
+  expect(next).toMatchObject({ kind: 'reserved', reservation: { accountId: 'default' } });
+  expect(next).not.toMatchObject({ probe: true });
+});
+
+function rejectedCredentials(): APICallError {
+  return new APICallError({
+    message: 'Invalid API key.', url: 'https://api.kimi.example/v1/chat/completions', requestBodyValues: {}, statusCode: 401,
+    responseBody: JSON.stringify({ error: { type: 'authentication_error', message: 'invalid api key' } }), isRetryable: false,
+  });
+}
+
+// Principle: Act, then check the state of the system under test or its collaborators through the public API.
+it('withholds another provider account after its credentials are rejected', async () => {
+  failStreamWith([], rejectedCredentials());
   sdkMocks.stream.mockImplementationOnce(async () => undefined);
   await sendThroughProxy(kimiRoute());
 

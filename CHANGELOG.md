@@ -4,6 +4,12 @@
 
 This changelog records notable changes to Leverframe.
 
+## [Unreleased]
+
+### Fixed
+
+- A Google Antigravity CLI (agy) turn without an agy sign-in now fails at once with HTTP 403 and the message "The Antigravity CLI is not signed in on this host. Sign in to it there, then retry." Before, it failed with a retryable HTTP 502 "Antigravity request failed.", so Claude Code retried it 11 times for about three minutes. Leverframe detects the case by the JSON-RPC code -32000 that the agy ACP documentation defines for "Authentication required". It names no agy version. The status is 403 and not 401, because Claude Code retries every 401 and the account pool would block the agy account on a 401.
+
 ## [0.5.13] - 2026-12-05
 
 ### Added
