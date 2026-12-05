@@ -16,7 +16,8 @@ import { sendJson } from './http-utils.js';
 import type { ExecutionTrackingHandle } from './execution-tracking.js';
 import type { RequestExecutionContext } from './request-execution-context.js';
 import { createSseHeartbeat } from './sse-heartbeat.js';
-import { recordObservation, type PoolKey } from './account-pool.js';
+import { recordObservation, type CapacityObservation, type PoolKey } from './account-pool.js';
+import { AGY_PROVIDER_ID } from './antigravity-cli/types.js';
 import { createHash } from 'node:crypto';
 import { loadRegistry } from './registry/io.js';
 import type { RegistryAccount } from './registry/types.js';
@@ -156,6 +157,11 @@ async function sendGeneratedResponse(options: SdkPoolOptions, model: LanguageMod
   sendJson(res, 200, response);
 }
 
+// Because agy retries a 429 itself for about 150 s, and its single account has no failover target.
+function agyRetriedRateLimit(route: ProxyRoute, observation: CapacityObservation): boolean {
+  return route.providerId === AGY_PROVIDER_ID && observation.status === 'rate_limited' && observation.resetAt === undefined;
+}
+
 async function classifyDispatchFailure(options: SdkPoolOptions, binding: PoolBinding, error: unknown): Promise<PoolAttempt<unknown>> {
   const { route, res } = options;
   const details = sdkUpstreamErrorDetails(error);
@@ -163,7 +169,7 @@ async function classifyDispatchFailure(options: SdkPoolOptions, binding: PoolBin
     provider: route.providerId!, accountId: binding.account.id, statusCode: details?.statusCode,
     body: details?.data ?? details?.errorContent, headers: details?.responseHeaders, now: Date.now(),
   });
-  if (!observation) throw error;
+  if (!observation || agyRetriedRateLimit(route, observation)) throw error;
   if (!res.headersSent) return { kind: 'failure', value: error, observation };
   try {
     await recordObservation({ pool: poolKey(route), observation, now: Date.now(), generation: binding.generation });

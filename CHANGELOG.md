@@ -16,6 +16,7 @@ This changelog records notable changes to Leverframe.
 ### Fixed
 
 - Google Antigravity CLI (agy) subagents no longer fail with HTTP 429 and "Account pool exhausted. Attempted: none". Leverframe passed Claude Code's instructions to `agy` with the stock sentence about `<pasted_content>`, and Google rejected every turn that carried it. The agy path now rewrites that sentence with the same wording the OAuth path uses since 0.5.12.
+- Google Antigravity CLI (agy) runs parallel subagents again. A 429 without a reset time no longer blocks the single agy account, because `agy` already retries it for about 150 seconds. Claude Code still receives the 429.
 - Google Antigravity CLI (agy) models carry the context window that `agy` reports. Gemini 4 models report 1,048,576 tokens and Claude Opus 5.5 reports 1,000,000. Claude Code no longer falls back to its default window for them. Refresh the provider once to load the windows.
 - Leverframe switches an `agy` session that starts in Auto or Plan mode to the default mode. Turbo permissions then stay in force, and no reviewer agent spends tokens.
 - Antigravity keeps a system message that arrives mid-conversation at its position as a marked reminder. It no longer moves to the front, where it changed the cached start of the prompt.

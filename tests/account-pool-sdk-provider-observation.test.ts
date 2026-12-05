@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { APICallError } from 'ai';
-import { reserveAccount } from '../src/account-pool.js';
+import { reserveAccount, type ReserveResult } from '../src/account-pool.js';
+import { AGY_PROVIDER_ID } from '../src/antigravity-cli/types.js';
+import { AntigravityError } from '../src/antigravity/types.js';
 import { savePreferences } from '../src/config.js';
 import type { ProxyRoute } from '../src/proxy.js';
 import { saveRegistry } from '../src/registry/io.js';
@@ -34,6 +36,7 @@ beforeEach(() => {
   vi.stubEnv('LEVERFRAME_HOME', home);
   vi.stubEnv('KIMI_ALPHA_FIXTURE', 'kimi-alpha-key');
   vi.stubEnv('KIMI_BETA_FIXTURE', 'kimi-beta-key');
+  vi.stubEnv('ROUTE_SNAPSHOT_FIXTURE', 'route-snapshot-key');
   sdkMocks.stream.mockReset();
   sdkMocks.createModel.mockReset().mockResolvedValue({});
   savePreferences({ accountPoolBalancing: false, accountPoolFailover: true });
@@ -58,7 +61,7 @@ afterEach(() => {
 function kimiRoute(): ProxyRoute {
   return {
     aliasId: 'leverframe:kimi:model-fixture', realModelId: 'model-fixture',
-    displayName: 'Kimi model', upstreamUrl: '', apiKey: 'route-snapshot-key',
+    displayName: 'Kimi model', upstreamUrl: '', apiKey: process.env.ROUTE_SNAPSHOT_FIXTURE ?? '',
     modelFormat: 'openai', npm: '@ai-sdk/openai-compatible', baseURL: 'https://api.kimi.example/v1',
     providerId: 'kimi', authType: 'api',
   };
@@ -87,6 +90,7 @@ function throttleAfterPartialOutput(): APICallError {
   });
 }
 
+// Principle: Observable behavior is an operation or a state that helps a client reach one of its goals.
 it('records post-header quota failure under the selected API provider without replaying output', async () => {
   const route = kimiRoute();
   sdkMocks.stream.mockImplementationOnce(async (...args: unknown[]) => {
@@ -111,9 +115,98 @@ it('records post-header quota failure under the selected API provider without re
     expect(response.body).toContain('message_start');
     expect(sdkMocks.stream).toHaveBeenCalledTimes(1);
     expect(sdkMocks.createModel).toHaveBeenCalledTimes(1);
-    expect(modelOptions).toMatchObject({ apiKey: 'kimi-alpha-key', providerData: { leverframeAccountId: 'alpha' } });
+    expect(modelOptions).toMatchObject({ apiKey: process.env.KIMI_ALPHA_FIXTURE, providerData: { leverframeAccountId: 'alpha' } });
     expect(next).toMatchObject({ kind: 'reserved', reservation: { accountId: 'beta' } });
   } finally {
     await proxy.close();
   }
+});
+
+const MESSAGE_START = 'event: message_start\ndata: {"type":"message_start"}\n\n';
+const OUTPUT_TIMINGS = [
+  { timing: 'before any output', chunks: [] as string[] },
+  { timing: 'after output started', chunks: [MESSAGE_START] },
+];
+
+function poolStatePath(): string {
+  return join(home, 'account-pool-state.json');
+}
+
+function agyRoute(): ProxyRoute {
+  return {
+    aliasId: `leverframe:${AGY_PROVIDER_ID}:model-fixture`, realModelId: 'model-fixture',
+    displayName: 'agy model', upstreamUrl: '', apiKey: process.env.ROUTE_SNAPSHOT_FIXTURE ?? '',
+    modelFormat: 'openai', npm: '@ai-sdk/google', baseURL: 'https://antigravity.google',
+    providerId: AGY_PROVIDER_ID, authType: 'none',
+  };
+}
+
+function saveAgyProvider(): void {
+  saveRegistry({ schemaVersion: 1, providers: [{
+    id: AGY_PROVIDER_ID, templateId: AGY_PROVIDER_ID, name: 'Antigravity CLI', enabled: true, authType: 'none',
+    authRef: 'none:anonymous', api: { npm: '@ai-sdk/google', url: 'https://antigravity.google' }, addedAt: '2026-12-01',
+    accounts: [{ id: 'default', authRef: 'none:anonymous', enabled: true }],
+  }] });
+}
+
+function failStreamWith(chunks: string[], error: Error): void {
+  sdkMocks.stream.mockImplementationOnce(async (...args: unknown[]) => {
+    const writeChunk = args[3] as (chunk: string) => void;
+    chunks.forEach(chunk => writeChunk(chunk));
+    throw error;
+  });
+}
+
+async function sendThroughProxy(route: ProxyRoute): Promise<void> {
+  const proxy = await startProxy([route], route.aliasId, false);
+  try {
+    await postStream(proxy.port, proxy.token, route.aliasId);
+  } finally {
+    await proxy.close();
+  }
+}
+
+function nextAgyReservation(): Promise<ReserveResult> {
+  return reserveAccount({
+    pool: { providerId: AGY_PROVIDER_ID, modelId: 'model-fixture', billingType: 'api' },
+    accounts: [{ id: 'default', enabled: true }], balancing: false, now: Date.now(), statePath: poolStatePath(),
+  });
+}
+
+// Principle: Use a parameterized test for several inputs.
+it.each(OUTPUT_TIMINGS)('keeps the agy account open after a 429 without a reset $timing', async ({ chunks }) => {
+  saveAgyProvider();
+  failStreamWith(chunks, new AntigravityError('quota', 429, 'RESOURCE_EXHAUSTED'));
+  await sendThroughProxy(agyRoute());
+
+  const next = await nextAgyReservation();
+
+  expect(next).toMatchObject({ kind: 'reserved', reservation: { accountId: 'default' } });
+  expect(next).not.toMatchObject({ probe: true });
+});
+
+// Principle: Use a parameterized test for several inputs.
+it.each(OUTPUT_TIMINGS)('withholds the agy account after a 429 that carries a reset $timing', async ({ chunks }) => {
+  saveAgyProvider();
+  failStreamWith(chunks, new AntigravityError('quota', 429, 'RESOURCE_EXHAUSTED', 60_000));
+  await sendThroughProxy(agyRoute());
+
+  const next = await nextAgyReservation();
+
+  expect(next).toMatchObject({ kind: 'exhausted', reason: 'capacity_unavailable' });
+});
+
+// Principle: Act, then check the state of the system under test or its collaborators through the public API.
+it('withholds another provider account after a 429 without a reset before any output', async () => {
+  failStreamWith([], throttleAfterPartialOutput());
+  sdkMocks.stream.mockImplementationOnce(async () => undefined);
+  await sendThroughProxy(kimiRoute());
+
+  const next = await reserveAccount({
+    pool: { providerId: 'kimi', modelId: 'model-fixture', billingType: 'api' },
+    accounts: [{ id: 'alpha', enabled: true }, { id: 'beta', enabled: true }],
+    balancing: false, now: Date.now(), statePath: poolStatePath(),
+  });
+
+  expect(next).toMatchObject({ kind: 'reserved', reservation: { accountId: 'beta' } });
 });
