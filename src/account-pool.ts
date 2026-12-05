@@ -18,7 +18,8 @@ export type CapacityObservation = {
 export type PoolAccount = { id: string; enabled: boolean; generation?: string };
 export type Reservation = { id: string; accountId: string; expiresAt: number };
 export type ReserveResult =
-  | { kind: 'reserved'; reservation: Reservation; probe?: true; switchReason?: 'quota threshold' | 'quota failover' }
+  | { kind: 'reserved'; reservation: Reservation; probe?: true; recoveryProbes?: Record<string, number>;
+      switchReason?: 'quota threshold' | 'quota failover' }
   | { kind: 'exhausted'; reason: 'no_eligible_account' | 'pinned_account_unavailable' | 'capacity_unavailable';
       accounts: Array<{ accountId: string; status: CapacityStatus; resetAt?: number; retryAt?: number; reason?: 'billing' }> };
 export interface ReserveAccountOptions {
@@ -169,7 +170,8 @@ function dominates(candidate: Map<string, number>, other: Map<string, number>): 
 }
 
 function createReservation(state: PoolState, pool: PoolKey,
-  chosen: { account: PoolAccount; observations: StoredObservation[] }, now: number): { reservation: Reservation; probe?: true } {
+  chosen: { account: PoolAccount; observations: StoredObservation[] }, now: number,
+): { reservation: Reservation; probe?: true; recoveryProbes?: Record<string, number> } {
   const blocked = chosen.observations.filter(observation => isBlocked(observation, now));
   const probeKeys = blocked.map(observation => observationKey(pool, observation));
   const recoveryProbes = Object.fromEntries(blocked.map(observation => [observationKey(pool, observation), observation.observedAt]));
@@ -179,7 +181,7 @@ function createReservation(state: PoolState, pool: PoolKey,
   }
   const reservation = { id: randomUUID(), accountId: chosen.account.id, expiresAt: now + RESERVATION_TTL_MS };
   state.reservations.push({ ...reservation, pool: poolKey(pool), ...(probeKeys.length ? { probeKeys, recoveryProbes } : {}) });
-  return { reservation, ...(probeKeys.length ? { probe: true as const } : {}) };
+  return { reservation, ...(probeKeys.length ? { probe: true as const, recoveryProbes } : {}) };
 }
 
 export async function reserveAccount(options: ReserveAccountOptions): Promise<ReserveResult> {
@@ -246,28 +248,36 @@ export async function reserveAccount(options: ReserveAccountOptions): Promise<Re
     const quotaFailover = blocked.some(observation => observation.status === 'rate_limited' || observation.status === 'exhausted')
       && !blocked.some(observation => observation.status === 'auth_failure');
     if (affinityId) state.affinity[affinityId] = { accountId: chosen.account.id, usedAt: now };
-    const { reservation, probe } = createReservation(state, pool, chosen, now);
-    return { kind: 'reserved', reservation, ...(probe ? { probe } : {}), ...(alternative ? { switchReason: 'quota threshold' as const }
+    const { reservation, probe, recoveryProbes } = createReservation(state, pool, chosen, now);
+    return { kind: 'reserved', reservation, ...(probe ? { probe, recoveryProbes } : {}), ...(alternative ? { switchReason: 'quota threshold' as const }
       : quotaFailover ? { switchReason: 'quota failover' as const } : {}) };
   });
 }
 
+export type ProbeRecord = { accountId: string; recoveryProbes: Record<string, number> };
+
+function markRecovered(state: PoolState, recoveryProbes: Record<string, number>, now: number): void {
+  for (const [id, observedAt] of Object.entries(recoveryProbes)) {
+    const current = state.observations[id];
+    if (!current || current.observedAt !== observedAt || !isBlocked(current, now)) continue;
+    state.observations[id] = { accountId: current.accountId, scope: current.scope,
+      ...(current.dimension === undefined ? {} : { dimension: current.dimension }),
+      source: 'pool:recovery', status: 'healthy', observedAt: Math.max(now, current.observedAt + 1) };
+    if (state.probes) delete state.probes[id];
+  }
+}
+
 export async function confirmRecovery(options: {
-  pool: PoolKey; reservationId: string; generation?: string; now: number; statePath?: string;
+  pool: PoolKey; reservationId: string; generation?: string; now: number; statePath?: string; expiredProbe?: ProbeRecord;
 }): Promise<void> {
   await updatePoolState(options.statePath, options.now, state => {
     const reservation = state.reservations.find(item => item.id === options.reservationId && item.pool === poolKey(options.pool));
-    if (!reservation || (options.generation !== undefined
-      && state.generations?.[key(providerKey(options.pool), reservation.accountId)] !== options.generation)) return;
-    for (const [id, observedAt] of Object.entries(reservation.recoveryProbes ?? {})) {
-      const current = state.observations[id];
-      if (!current || current.observedAt !== observedAt || !isBlocked(current, options.now)) continue;
-      state.observations[id] = { accountId: current.accountId, scope: current.scope,
-        ...(current.dimension === undefined ? {} : { dimension: current.dimension }),
-        source: 'pool:recovery', status: 'healthy', observedAt: Math.max(options.now, current.observedAt + 1) };
-      if (state.probes) delete state.probes[id];
-    }
-    reservation.recovered = true;
+    // Because a probe turn can outlast its reservation lifetime, the caller keeps the probe record.
+    const probe = reservation ?? options.expiredProbe;
+    if (!probe || (options.generation !== undefined
+      && state.generations?.[key(providerKey(options.pool), probe.accountId)] !== options.generation)) return;
+    markRecovered(state, probe.recoveryProbes ?? {}, options.now);
+    if (reservation) reservation.recovered = true;
   });
 }
 

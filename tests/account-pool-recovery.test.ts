@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   RECOVERY_COOLDOWN_MS,
+  RESERVATION_TTL_MS,
   confirmRecovery,
   recordObservation,
   releaseReservation,
@@ -33,7 +34,7 @@ function reservation(result: ReserveResult): Reservation {
 function route(upstreamUrl: string): ProxyRoute {
   return {
     aliasId: 'anthropic-api__claude-native-fixture', realModelId: 'claude-native-fixture',
-    displayName: 'Native fixture model', upstreamUrl, apiKey: 'route-snapshot-credential',
+    displayName: 'Native fixture model', upstreamUrl, apiKey: process.env.ROUTE_SNAPSHOT_FIXTURE ?? '',
     modelFormat: 'anthropic', npm: '@ai-sdk/anthropic', providerId: 'anthropic-api', authType: 'api',
   };
 }
@@ -79,10 +80,12 @@ beforeEach(() => {
   previousAlpha = process.env.ACCOUNT_ALPHA_FIXTURE;
   process.env.LEVERFRAME_HOME = home;
   process.env.ACCOUNT_ALPHA_FIXTURE = 'alpha-local-credential';
+  vi.stubEnv('ROUTE_SNAPSHOT_FIXTURE', 'route-snapshot-credential');
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   if (previousHome === undefined) delete process.env.LEVERFRAME_HOME;
   else process.env.LEVERFRAME_HOME = previousHome;
   if (previousAlpha === undefined) delete process.env.ACCOUNT_ALPHA_FIXTURE;
@@ -328,4 +331,116 @@ it('preserves remaining-capacity ranking after generic recovery', async () => {
   const nextRequest = await reserveAccount({ pool: poolKey, accounts, balancing: true, now: probeTime + 2 });
 
   expect(reservation(nextRequest).accountId).toBe('beta');
+});
+
+const LATE_PROBE_AT = 100 + RECOVERY_COOLDOWN_MS;
+const LATE_PROBE_DONE = LATE_PROBE_AT + RESERVATION_TTL_MS + 1;
+const CURRENT_CREDENTIAL = 'credential-current';
+
+function poolStatePath(): string {
+  return join(home, 'account-pool-state.json');
+}
+
+function reserveCredentialed(now: number): Promise<ReserveResult> {
+  return reserveAccount({
+    pool: pool(), accounts: [{ id: 'alpha', enabled: true, generation: CURRENT_CREDENTIAL }],
+    balancing: false, now, statePath: poolStatePath(),
+  });
+}
+
+function rateLimit(observedAt: number): Promise<void> {
+  return recordObservation({
+    pool: pool(), now: observedAt, statePath: poolStatePath(), generation: CURRENT_CREDENTIAL,
+    observation: { accountId: 'alpha', scope: { kind: 'pool' }, source: 'anthropic:rejection', observedAt, status: 'rate_limited' },
+  });
+}
+
+async function startProbe(): Promise<Extract<ReserveResult, { kind: 'reserved' }>> {
+  const warm = reservation(await reserveCredentialed(99));
+  await releaseReservation({ pool: pool(), reservationId: warm.id, now: 99, statePath: poolStatePath() });
+  await rateLimit(100);
+  const probe = await reserveCredentialed(LATE_PROBE_AT);
+  if (probe.kind !== 'reserved') throw new Error('Expected a probe reservation');
+  return probe;
+}
+
+async function finishProbeAfterExpiry(probe: Extract<ReserveResult, { kind: 'reserved' }>, generation: string): Promise<void> {
+  const reservationId = probe.reservation.id;
+  await confirmRecovery({
+    pool: pool(), reservationId, generation, now: LATE_PROBE_DONE, statePath: poolStatePath(),
+    expiredProbe: { accountId: probe.reservation.accountId, recoveryProbes: probe.recoveryProbes ?? {} },
+  });
+  await releaseReservation({ pool: pool(), reservationId, now: LATE_PROBE_DONE, statePath: poolStatePath() });
+}
+
+// Principle: Observable behavior is an operation or a state that helps a client reach one of its goals.
+it('serves the next request without a probe once a probe that outlived its reservation succeeds', async () => {
+  await finishProbeAfterExpiry(await startProbe(), CURRENT_CREDENTIAL);
+
+  const nextRequest = await reserveCredentialed(LATE_PROBE_DONE + 1);
+
+  expect(nextRequest).toMatchObject({ kind: 'reserved', reservation: { accountId: 'alpha' } });
+  expect(nextRequest).not.toMatchObject({ probe: true });
+});
+
+// Principle: Observable behavior is an operation or a state that helps a client reach one of its goals.
+it('lets a parallel request through once a probe that outlived its reservation succeeds', async () => {
+  await finishProbeAfterExpiry(await startProbe(), CURRENT_CREDENTIAL);
+  reservation(await reserveCredentialed(LATE_PROBE_DONE + 1));
+
+  const parallelRequest = await reserveCredentialed(LATE_PROBE_DONE + 2);
+
+  expect(parallelRequest).toMatchObject({ kind: 'reserved', reservation: { accountId: 'alpha' } });
+});
+
+// Principle: The test fails when a real bug enters the code it exercises.
+it('keeps a rejection recorded after a late probe started when that probe succeeds', async () => {
+  const probe = await startProbe();
+  await rateLimit(LATE_PROBE_AT + 1);
+  await finishProbeAfterExpiry(probe, CURRENT_CREDENTIAL);
+
+  const nextRequest = await reserveCredentialed(LATE_PROBE_DONE + 1);
+
+  expect(nextRequest).toMatchObject({ kind: 'reserved', probe: true });
+});
+
+// Principle: The test fails when a real bug enters the code it exercises.
+it('keeps the block when a late probe succeeds under a credential the pool no longer holds', async () => {
+  await finishProbeAfterExpiry(await startProbe(), 'credential-replaced');
+
+  const nextRequest = await reserveCredentialed(LATE_PROBE_DONE + 1);
+
+  expect(nextRequest).toMatchObject({ kind: 'reserved', probe: true });
+});
+
+// Principle: Act, then check the state of the system under test or its collaborators through the public API.
+it('clears the block when a proxied probe outlasts its reservation and succeeds', async () => {
+  saveSingleAccount();
+  let now = 1_800_000_000_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => now);
+  let calls = 0;
+  const upstream = await startNativeUpstream((_call, response) => {
+    calls += 1;
+    if (calls === 1) return quotaResponse(response, null);
+    now += RESERVATION_TTL_MS + 1;
+    messageResponse(response);
+  });
+  const proxy = await startProxyCatalog([route(`http://127.0.0.1:${upstream.port}`)], 'anthropic-api__claude-native-fixture');
+
+  try {
+    await postMessages(proxy.port, proxy.token);
+    now += RECOVERY_COOLDOWN_MS;
+    const probe = await postMessages(proxy.port, proxy.token);
+    const nextRequest = await reserveAccount({
+      pool: { providerId: 'anthropic-api', modelId: 'claude-native-fixture', billingType: 'api' },
+      accounts: [{ id: 'alpha', enabled: true }], balancing: false, now, statePath: poolStatePath(),
+    });
+
+    expect(probe.status).toBe(200);
+    expect(nextRequest).toMatchObject({ kind: 'reserved', reservation: { accountId: 'alpha' } });
+    expect(nextRequest).not.toMatchObject({ probe: true });
+  } finally {
+    await proxy.close();
+    await upstream.close();
+  }
 });

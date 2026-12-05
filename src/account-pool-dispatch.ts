@@ -225,7 +225,9 @@ function billedAccount(latest: RegistryProvider | undefined, billingType: PoolKe
 async function settleAttempt<T>(options: PoolDispatchOptions<T>, state: PoolDispatchState<T>, reserved: ReservedAttempt,
   account: RegistryAccount, generation: string, result: PoolAttempt<T>): Promise<PoolStep<T>> {
   if (result.kind === 'success') {
-    await confirmRecovery({ pool: options.pool, reservationId: reserved.selection.reservation.id, generation, now: Date.now() });
+    const { reservation, recoveryProbes } = reserved.selection;
+    await confirmRecovery({ pool: options.pool, reservationId: reservation.id, generation, now: Date.now(),
+      ...(recoveryProbes ? { expiredProbe: { accountId: reservation.accountId, recoveryProbes } } : {}) });
     return finished(result.value);
   }
   if (!result.observation) return finished(result.value);
