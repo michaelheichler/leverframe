@@ -7,6 +7,10 @@ const COMPATIBLE_EXTERNAL_CONTENT_INSTRUCTION = 'Text inside <pasted_content> ta
 const STOCK_INSTRUCTION_LINE = new RegExp('(^[\\t ]*(?:[-*][\\t ]+)?)'
   + EXTERNAL_CONTENT_INSTRUCTION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=\\s|$)', 'gm');
 
+export function compatibleAntigravityInstructionText(text: string): string {
+  return text.replace(STOCK_INSTRUCTION_LINE, (_match, prefix: string) => prefix + COMPATIBLE_EXTERNAL_CONTENT_INSTRUCTION);
+}
+
 export function compatibleAntigravityInstructions(value: unknown): unknown {
   const instruction = objectRecord(value);
   if (!Array.isArray(instruction?.parts)) return value;
@@ -14,7 +18,7 @@ export function compatibleAntigravityInstructions(value: unknown): unknown {
   const parts = originalParts.map(value => {
     const part = objectRecord(value);
     if (typeof part?.text !== 'string') return value;
-    const text = part.text.replace(STOCK_INSTRUCTION_LINE, (_match, prefix: string) => prefix + COMPATIBLE_EXTERNAL_CONTENT_INSTRUCTION);
+    const text = compatibleAntigravityInstructionText(part.text);
     return text === part.text ? value : { ...part, text };
   });
   return parts.every((part, index) => part === originalParts[index]) ? value : { ...instruction, parts };

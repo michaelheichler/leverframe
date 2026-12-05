@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type {
   LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Content, LanguageModelV4GenerateResult, LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
+import { compatibleAntigravityInstructionText } from '../antigravity/instructions.js';
 import { AntigravityError } from '../antigravity/types.js';
 import { leadingInstructions, nextAgyTurn } from './history.js';
 import { AgyThreads } from './threads.js';
@@ -45,7 +46,7 @@ async function streamTurn(options: LanguageModelV4CallOptions, modelId: string, 
       const key = threadKey(options, instructions);
       try {
         turn.finish(await threads.run(key ?? randomUUID(), {
-          cwd, instructions, modelId, effort: requestedEffort(options), keepWarm: keepsAgyWarm(options), once: !key, signal,
+          cwd, instructions: compatibleAntigravityInstructionText(instructions), modelId, effort: requestedEffort(options), keepWarm: keepsAgyWarm(options), once: !key, signal,
           plan: known => nextAgyTurn(options.prompt, known), onUpdate: params => turn.accept(params),
         }));
         if (!signal.aborted) controller.close();

@@ -1,5 +1,11 @@
 # Antigravity implementation verification
 
+## agy subagent 429 investigation, 2026-12-04
+
+Every Neon High subagent turn through the agy provider on tux failed. `agy` got HTTP 429 RESOURCE_EXHAUSTED from Google on its first call, retried eight times over about 150 seconds, and failed the turn. Leverframe then stored a rate limit without a reset time for the single `default` account. Claude Code retries in the next 60 seconds got "Account pool exhausted. Attempted: none" and never reached `agy`. `agy usage` showed 100 % of the weekly and five-hour Gemini limits left, and direct `agy` sessions had no 429.
+
+An A/B run with plain `agy acp`, the prompt "hi" and Neon High isolated the cause. A session without a system prompt append passed. An append of "Answer briefly." passed. An append of 31,800 neutral characters passed. The exact 83,000-character user message of a failing turn passed as a prompt. An append that held only the stock harness sentence about `<pasted_content>` failed with 429 on the first call. This is the same sentence the OAuth path rewrites since 2026-12-02, and the agy path passed it unchanged through `_meta.antigravity.systemPrompt.append`. The fix applies the same rewrite to the agy instructions. After a fresh agy sign-in on tux, a live Neon subagent turn passed with the fix.
+
 ## Subagent 429 investigation, 2026-12-02
 
 Small diagnostic requests passed while the actual Neon subagent request still failed. The captured request contained 256 tools, both harness and hook instructions, user context, High effort and a 128,000-token output limit. Replaying it reproduced Google's HTTP 429 with RESOURCE_EXHAUSTED. Low effort, a 512-token output limit, removing tools, combining system parts and JSON markup escaping did not resolve the rejection.
