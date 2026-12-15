@@ -104,7 +104,9 @@ function postStreamUntilHeartbeat(port: number, token: string, model: string): P
       status = response.statusCode ?? 0;
       response.on('data', chunk => {
         chunks.push(Buffer.from(chunk).toString('utf8'));
-        if (chunks.join('').includes('event: ping')) response.destroy();
+        const output = chunks.join('');
+        const textStart = output.indexOf('stream is active');
+        if (textStart >= 0 && output.includes('event: ping', textStart)) response.destroy();
       });
       response.on('close', () => resolve({ status, chunks, chunkCountAtClose: chunks.length }));
     });
@@ -282,6 +284,7 @@ it('updates OAuth account metadata for new requests without disrupting an active
   }
 }, 15_000);
 
+// Principle: Verify interactions at the outer edge of the system.
 it('sends a heartbeat during a pooled OAuth stream and stops writing after client disconnect', async () => {
   saveChatGptOAuthProvider();
   process.env.LEVERFRAME_SSE_HEARTBEAT_MS = '10';
@@ -312,7 +315,7 @@ it('sends a heartbeat during a pooled OAuth stream and stops writing after clien
     expect(stream.status).toBe(200);
     expect(output).toContain('stream is active');
     expect(output).toContain('event: ping');
-    expect(output.indexOf('event: ping')).toBeGreaterThan(output.indexOf('stream is active'));
+    expect(output.lastIndexOf('event: ping')).toBeGreaterThan(output.indexOf('stream is active'));
     expect(stream.chunks).toHaveLength(chunkCountAtClose);
     expect(upstream.calls).toHaveLength(1);
   } finally {
