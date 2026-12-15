@@ -23,7 +23,7 @@ import { OPENAI_CHATGPT_PLAN_BASE_URL, OPENAI_CHATGPT_PLAN_PROVIDER_ID } from '.
 import { isRetiredOpenAiProvider } from './retired-openai.js';
 import { extractChatGptAccountId } from '../oauth/chatgpt-codex-login.js';
 import { CODEX_CLIENT_VERSION, chatGptPlanUserAgent } from '../openai-chatgpt-plan-client.js';
-import { resolveProviderOAuthAccountId } from '../env.js';
+import { resolveProviderCredential, resolveProviderOAuthAccountId } from '../env.js';
 import { classifyFreeStatus, isFreeStatus } from '../free-models.js';
 import { redactTraceLine } from '../trace-log.js';
 import {
@@ -73,6 +73,7 @@ type OAuthModelRefreshResult = {
 };
 
 const MAX_DISCOVERY_ERROR_LENGTH = 500;
+const CHATGPT_SIGN_IN_REQUIRED = `ChatGPT plan authentication failed. Sign in again with leverframe providers auth ${OPENAI_CHATGPT_PLAN_PROVIDER_ID}.`;
 
 /** Because the saved GitHub login authenticates HTTP. */
 async function refreshCopilotOAuthModels(
@@ -105,7 +106,7 @@ async function fetchJsonWithAuth(
   accessToken: string,
   timeoutMs: number,
   headers: Record<string, string> = {},
-): Promise<{ body: unknown | null; error?: string }> {
+): Promise<{ body: unknown | null; status?: number; error?: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -120,7 +121,7 @@ async function fetchJsonWithAuth(
     });
     if (!response.ok) {
       const detail = await response.text().then(value => redactTraceLine(value, [accessToken]).slice(0, 200)).catch(() => '');
-      return { body: null, error: `HTTP ${response.status}${detail ? `: ${detail}` : ''}` };
+      return { body: null, status: response.status, error: `HTTP ${response.status}${detail ? `: ${detail}` : ''}` };
     }
     return { body: await response.json() };
   } catch (err) {
@@ -130,14 +131,34 @@ async function fetchJsonWithAuth(
   }
 }
 
-async function refreshChatGptPlanModels(provider: RegistryProvider, accessToken: string): Promise<OAuthModelRefreshResult> {
-  const accountId = extractChatGptAccountId({ access_token: accessToken }) ?? await resolveProviderOAuthAccountId(provider.authRef);
+async function fetchChatGptPlanCatalog(authRef: string, accessToken: string) {
+  const accountId = extractChatGptAccountId({ access_token: accessToken }) ?? await resolveProviderOAuthAccountId(authRef);
   const url = `${OPENAI_CHATGPT_PLAN_BASE_URL}/models?client_version=${CODEX_CLIENT_VERSION}`;
-  const result = await fetchJsonWithAuth(url, accessToken, 10_000, {
+  return fetchJsonWithAuth(url, accessToken, 10_000, {
     originator: 'leverframe',
     'User-Agent': chatGptPlanUserAgent(CODEX_CLIENT_VERSION),
     ...(accountId ? { 'ChatGPT-Account-Id': accountId } : {}),
   });
+}
+
+async function refreshChatGptPlanModels(provider: RegistryProvider, accessToken: string): Promise<OAuthModelRefreshResult> {
+  let result = await fetchChatGptPlanCatalog(provider.authRef, accessToken);
+  if (result.status === 401) {
+    const failure: OAuthModelRefreshResult = {
+      models: [], source: 'cache', failureKind: 'authentication', failureReason: CHATGPT_SIGN_IN_REQUIRED,
+    };
+    let replacement: string | null;
+    try {
+      replacement = await resolveProviderCredential(
+        OPENAI_CHATGPT_PLAN_PROVIDER_ID, provider.authRef, undefined, { rejectedAccessToken: accessToken },
+      );
+    } catch {
+      return failure;
+    }
+    if (!replacement || replacement === accessToken) return failure;
+    result = await fetchChatGptPlanCatalog(provider.authRef, replacement);
+    if (result.status === 401) return failure;
+  }
   const catalog = result.body as { models?: unknown } | null;
   if (!Array.isArray(catalog?.models) || catalog.models.some((entry: unknown) =>
     entry === null || typeof entry !== 'object' || !('visibility' in entry) || typeof entry.visibility !== 'string'
@@ -332,6 +353,10 @@ async function discoverOAuthProviderModels(provider: RegistryProvider, apiKey: s
   const identity = { id: provider.id, name: provider.name };
   if (!apiKey) return { ...identity, ok: false, reason: 'OAuth token not available. Sign in again with leverframe providers auth.', failureKind: 'authentication' };
   const result = await refreshOAuthProvider(provider, apiKey);
+  if (result.failureKind === 'authentication' && (provider.templateId ?? provider.id) === OPENAI_CHATGPT_PLAN_PROVIDER_ID) {
+    return { ...identity, ok: false, modelSource: 'cache', failureKind: result.failureKind,
+      reason: CHATGPT_SIGN_IN_REQUIRED, failureReason: result.failureReason };
+  }
   const skippedModels = result.skippedModels === undefined ? undefined : safeCopilotSkippedModels(result.skippedModels, apiKey);
   const detail = result.failureReason ? ` (${result.failureReason})` : '';
   if (result.source === 'cache') {
