@@ -6,6 +6,12 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+## [0.5.15] - 2026-12-15
+
+### Fixed
+
+- Saved ChatGPT favorites such as `gpt-5.6-sol` keep their aliases when the live catalog hides them from the picker but still reports API support. Other hidden models stay out of the list.
+
 ## [0.5.14] - 2026-12-15
 
 ### Fixed

@@ -26,11 +26,11 @@ Use Claude Code with models from other providers. Leverframe handles authenticat
 Use Node.js 26.13.1 or newer and pnpm 10.34.5. Install Claude Code separately to use its harness, and bring your own provider access.
 
 ```bash
-git clone --branch v0.5.14 --single-branch https://github.com/michaelheichler/leverframe.git
+git clone --branch v0.5.15 --single-branch https://github.com/michaelheichler/leverframe.git
 cd leverframe
 pnpm install --frozen-lockfile
 pnpm pack
-npm install -g ./michaelheichler-leverframe-0.5.14.tgz
+npm install -g ./michaelheichler-leverframe-0.5.15.tgz
 leverframe --version
 ```
 
@@ -97,7 +97,7 @@ Context metadata flows through browsing, routes, and the Claude Code picker. Pro
 
 See [account management](docs/account-pools.md) and [context selection](docs/CONTEXT-SELECTION.md).
 
-Use `leverframe-cache-report` to compare cache usage from existing session logs. The workspace retrieval tools offer an opt-in way to look up tracked source during a coding session. See [cache reporting](https://github.com/michaelheichler/leverframe/blob/v0.5.14/docs/backend-caching.md#compare-session-logs-offline) and [local retrieval](https://github.com/michaelheichler/leverframe/blob/v0.5.14/docs/local-retrieval.md).
+Use `leverframe-cache-report` to compare cache usage from existing session logs. The workspace retrieval tools offer an opt-in way to look up tracked source during a coding session. See [cache reporting](https://github.com/michaelheichler/leverframe/blob/v0.5.15/docs/backend-caching.md#compare-session-logs-offline) and [local retrieval](https://github.com/michaelheichler/leverframe/blob/v0.5.15/docs/local-retrieval.md).
 
 ## Routes, aliases, and local servers
 

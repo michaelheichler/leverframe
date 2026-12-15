@@ -20,6 +20,9 @@ import { cachedModelCount, isLikelyPlaceholderKey, resolveRefreshCredential, ski
 import type { CachedModel, ProviderRegistry, RegistryProvider } from './types.js';
 import { buildDynamicOAuthModel, parseOpenAiModelEntries } from './chatgpt-plan-models.js';
 import { OPENAI_CHATGPT_PLAN_BASE_URL, OPENAI_CHATGPT_PLAN_PROVIDER_ID } from '../constants.js';
+import { loadPreferences } from '../config.js';
+import { isFavorite } from '../favorites.js';
+import { accountModelId } from '../account-identity.js';
 import { isRetiredOpenAiProvider } from './retired-openai.js';
 import { extractChatGptAccountId } from '../oauth/chatgpt-codex-login.js';
 import { CODEX_CLIENT_VERSION, chatGptPlanUserAgent } from '../openai-chatgpt-plan-client.js';
@@ -37,7 +40,7 @@ import { refreshAntigravityProviderModels } from '../antigravity/refresh-models.
 import { refreshAgyProviderModels } from '../antigravity-cli/register.js';
 import { AGY_PROVIDER_ID } from '../antigravity-cli/types.js';
 import { refreshConfiguredAccounts } from './account-discovery.js';
-import { accountModelsCache } from './account-cache.js';
+import { accountModelsCache, primaryRegistryAccountId } from './account-cache.js';
 
 export interface RefreshProviderResult {
   id: string;
@@ -165,9 +168,20 @@ async function refreshChatGptPlanModels(provider: RegistryProvider, accessToken:
       || !('slug' in entry) || typeof entry.slug !== 'string' || !entry.slug.trim())) {
     return { models: [], source: 'cache', failureReason: result.error ?? 'Invalid ChatGPT plan model catalog.' };
   }
-  const entries = catalog.models.filter(entry => entry.visibility === 'list');
+  const entries = listedOrFavoritePlanModels(provider, catalog.models);
   const models = parseOpenAiModelEntries(entries).map(buildDynamicOAuthModel);
   return { models, source: 'live' };
+}
+
+function listedOrFavoritePlanModels(provider: RegistryProvider, entries: Record<string, unknown>[]) {
+  const favorites = loadPreferences().favoriteModels ?? [];
+  const accountId = primaryRegistryAccountId(provider);
+  const saved = (modelId: string) => isFavorite(favorites, { providerId: provider.id, modelId });
+  return entries.filter(entry => {
+    if (entry.visibility === 'list') return true;
+    if (entry.visibility !== 'hide' || entry.supported_in_api !== true || typeof entry.slug !== 'string') return false;
+    return saved(entry.slug) || (accountId !== undefined && saved(accountModelId(entry.slug, accountId)));
+  });
 }
 
 async function refreshApiListProvider(

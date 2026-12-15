@@ -1,8 +1,9 @@
 import { dirname } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
+import { savePreferences } from '../src/config.js';
 import * as store from '../src/credential-store.js';
 import * as auth from '../src/env.js';
-import { getProvidersPath } from '../src/paths.js';
+import { getConfigPath, getProvidersPath } from '../src/paths.js';
 import { emptyRegistry, loadRegistry, saveRegistry } from '../src/registry/io.js';
 import { refreshProviderModels } from '../src/registry/refresh-models.js';
 import { planAccountId, planCredential } from './fixtures/chatgpt-plan-credential.js';
@@ -56,6 +57,43 @@ function cachedIds() {
   const account = loadRegistry().providers[0]?.accounts?.find(entry => entry.id === 'secondary');
   return account?.modelsCache?.models.map(model => model.id);
 }
+
+function planCatalogWithHiddenModels() {
+  const hidden = { visibility: 'hide', supported_in_api: true };
+  return Response.json({ models: [
+    { slug: 'listed', visibility: 'list' },
+    { slug: 'gpt-5.6-sol', ...hidden },
+    { slug: 'gpt-5.6-sol-preview', ...hidden },
+    { slug: 'account-pick', ...hidden },
+    { slug: 'other-account', ...hidden },
+    { slug: 'other-provider', ...hidden },
+    { slug: 'unsupported', visibility: 'hide', supported_in_api: false },
+    { slug: 'unknown-support', visibility: 'hide' },
+  ] });
+}
+
+// Principle: Use real instances of managed dependencies.
+it('keeps listed models and only exact API-supported hidden ChatGPT favorites', async ({ onTestFinished }) => {
+  savePlanAccounts('multiple');
+  expect(dirname(getConfigPath())).toBe(process.env['LEVERFRAME_TEST_HOME']);
+  savePreferences({ favoriteModels: [
+    { providerId, modelId: 'gpt-5.6-sol' },
+    { providerId, modelId: 'account-pick@secondary' },
+    { providerId, modelId: 'other-account@primary' },
+    { providerId, modelId: 'unsupported' },
+    { providerId, modelId: 'unknown-support' },
+    { providerId, modelId: 'cached' },
+    { providerId: 'openai', modelId: 'other-provider' },
+  ] });
+  onTestFinished(() => savePreferences({ favoriteModels: [] }));
+  vi.spyOn(store, 'readStoredCredential').mockResolvedValue(JSON.stringify(planCredential(issued, 'secondary')));
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(planCatalogWithHiddenModels()));
+
+  const result = await refreshProviderModels(providerId, null);
+
+  expect(result).toMatchObject({ ok: true, modelSource: 'live', modelCount: 3 });
+  expect(cachedIds()?.sort()).toEqual(['account-pick', 'gpt-5.6-sol', 'listed']);
+});
 
 // Principle: Verify interactions at the outer edge of the system.
 it('renews only the rejected ChatGPT account and publishes its live catalog', async () => {
