@@ -144,7 +144,7 @@ Cost arithmetic from the published rates, useful for deciding what retrieval is 
 
 ## 6. What the repo documents establish
 
-All five files read in full. Paths are under /Users/michael/Development/projects/leverframe.
+All five files read in full. Paths are relative to the repository root.
 
 1. docs/backend-caching.md (27,040 bytes). Route table. Anthropic API retains cache directives, ChatGPT plan uses implicit caching with GPT-6.2 instructions as the leading developer message and hashed session keys with a fallback hash of instructions and tools, OpenCode Go sends its routing header and splits fresh, read, write and allowance. Nov 19 samples. ChatGPT plan reads positive on 12 of 44 requests early, then 14 of 20 Astra requests (60.8% cached input), then 58 of 159 (33.7% of tokens). OpenCode Go 176 of 179 (98.1%). Anthropic passthrough 17 of 96 had reads in one sample. Diagnostics are on by default for ChatGPT plan (`LEVERFRAME_OPENAI_CACHE_DIAGNOSTICS`), append-only tools flag exists (`LEVERFRAME_OPENAI_APPEND_ONLY_TOOLS=1`), the repo now sorts tools by name and replays reasoning ids. "Preserve prefix" provider setting skips duplicate tool-result reduction and the paid summary pass. It states the key principles for retrieval, one frozen workspace packet at session start or right after compaction, evidence appended as tool results, reuse only with workspace, tool version, arguments and file revisions checked, final answer reuse excluded. It cites arXiv 2611.22238 (retrieved code raised modeled cost 33-42%, an append-only exact reference pilot raised it about 4% over 115 tasks). It also says Codex WebSocket continuation is out of scope for the HTTP path.
 2. docs/superpowers/specs/2026-11-19-openai-cache-recovery-design.md. Goal. Lower fresh input and plan allowance per resolved task, start with Home Assistant on Astra (21.05M fresh input tokens on Nov 19). Homelab had 51 zero-read Astra requests with an unchanged outgoing prefix, many within 30 seconds of the predecessor, so those requests rule out a Leverframe tool or history rewrite. Decision rules. Fix demonstrated client changes first, keep stable-prefix zero reads as support samples with request ids, keep smaller-context and effort experiments separate, treat WebSocket continuation as a later experiment. Constraint. The HTTP route stays at store:false, stream:true, full input, no previous_response_id. [I] That constraint is correct for api.openai.com but is not a constraint of the Codex backend route, which the Opus rebuild is restoring.
@@ -218,10 +218,10 @@ Papers (abstracts read on arxiv.org)
 - https://arxiv.org/abs/2611.02498 Semantic cache correctness
 
 Local evidence
-- /Users/michael/Development/projects/leverframe/docs/backend-caching.md
-- /Users/michael/Development/projects/leverframe/docs/superpowers/specs/2026-11-19-openai-cache-recovery-design.md
-- /Users/michael/Development/projects/leverframe/docs/superpowers/plans/2026-11-19-openai-cache-recovery.md
-- /Users/michael/Development/projects/leverframe/docs/anthropic-request-evidence.md
-- /Users/michael/Development/projects/leverframe/docs/context-evidence.md
-- /Users/michael/Development/projects/leverframe/docs/local-retrieval.md
+- docs/backend-caching.md
+- docs/superpowers/specs/2026-11-19-openai-cache-recovery-design.md
+- docs/superpowers/plans/2026-11-19-openai-cache-recovery.md
+- docs/anthropic-request-evidence.md
+- docs/context-evidence.md
+- docs/local-retrieval.md
 - /tmp/lf-cache-investigation/turns.json, a1 to a30.mjs, wire/repro.ts, wire/repro-out.json, wire/sdkheaders.ts

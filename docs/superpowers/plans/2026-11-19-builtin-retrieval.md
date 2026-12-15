@@ -1,6 +1,6 @@
 # Built-in automatic code retrieval
 
-The plan starts from `main` at `501fbd2`. Let `R` stand for `/Users/michael/Development/projects/leverframe`. Commands below run from `$R` or from an isolated implementation worktree at that revision.
+The plan starts from `main` at `501fbd2`. Let `R` stand for the repository root. Commands below run from `$R` or from an isolated implementation worktree at that revision.
 
 ## Decision
 
@@ -20,7 +20,7 @@ Retrieval is on by default for supported Leverframe launches. Provide one launch
 
 ## What the installed client establishes
 
-I inspected the embedded JavaScript in `/Users/michael/.local/share/claude/versions/2.1.325-catalogue-20261117`, the target of the installed `claude` symlink. These are landmarks in that build, not names or byte offsets to hard-code.
+I inspected the embedded JavaScript in `$HOME/.local/share/claude/versions/2.1.325-catalogue-20261117`, the target of the installed `claude` symlink. These are landmarks in that build, not names or byte offsets to hard-code.
 
 1. The ordinary prompt builder `mn` constructs `tt=Ie({content:Pe,uuid:Q,...})`. It returns both `messages:[...Tt,tt,...y]` and `promptRow:{message:tt,unframed:ze}`. That is a real conversation row with a UUID. It is not only a string composed for one HTTP request. The ordinary builder is distinct from the slash-command builder, which also emits `tengu_input_prompt`. That telemetry string alone is not a safe anchor.
 2. The surrounding async input path can still rewrite that row. In particular, `gn` assigns to `y.message.content` from the unframed input. Inserting text into the original composer string or blindly appending inside `mn` is too early.
@@ -188,11 +188,11 @@ The prior improved implementation recall without moving the five explicit test/d
 
 ### Critical Files for Implementation
 
-- `/Users/michael/Development/projects/leverframe/src/patch-transforms-retrieval.ts` (new)
-- `/Users/michael/Development/projects/leverframe/src/patch-reconcile.ts`
-- `/Users/michael/Development/projects/leverframe/src/claude-http-launch.ts`
-- `/Users/michael/Development/projects/leverframe/src/retrieval/workspace-index.ts` (new)
-- `/Users/michael/Development/projects/leverframe/src/retrieval/control-route.ts` (new)
+- `src/patch-transforms-retrieval.ts` (new)
+- `src/patch-reconcile.ts`
+- `src/claude-http-launch.ts`
+- `src/retrieval/workspace-index.ts` (new)
+- `src/retrieval/control-route.ts` (new)
 
 #### Phase 1 follow-ups for Phase 2
 

@@ -488,14 +488,14 @@ The order is ABAB BABA, with A as retrieval and B as baseline. The user starts w
 
 | Run | Directory | Arm |
 | --- | --- | --- |
-| 1 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-1` | A, retrieval |
-| 2 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-2` | B, baseline |
-| 3 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-3` | A, retrieval |
-| 4 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-4` | B, baseline |
-| 5 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-5` | B, baseline |
-| 6 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-6` | A, retrieval |
-| 7 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-7` | B, baseline |
-| 8 | `/Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-8` | A, retrieval |
+| 1 | `experiments/retrieval-pilot/runs/run-1` | A, retrieval |
+| 2 | `experiments/retrieval-pilot/runs/run-2` | B, baseline |
+| 3 | `experiments/retrieval-pilot/runs/run-3` | A, retrieval |
+| 4 | `experiments/retrieval-pilot/runs/run-4` | B, baseline |
+| 5 | `experiments/retrieval-pilot/runs/run-5` | B, baseline |
+| 6 | `experiments/retrieval-pilot/runs/run-6` | A, retrieval |
+| 7 | `experiments/retrieval-pilot/runs/run-7` | B, baseline |
+| 8 | `experiments/retrieval-pilot/runs/run-8` | A, retrieval |
 
 The alternation spreads drift in provider load and cache state over both arms. The pairing follows the paired difference design, with each consecutive A and B run forming one block.
 
@@ -520,17 +520,18 @@ Source. Douglas Gray, "Why Data Science Projects Fail; The Harsh Realities of Im
 The lead verified these flags against Claude Code 2.1.325 (`claude --help` and the settings keys in the binary). Start each run from its own directory in a new terminal. Replace `N` with the run number.
 
 ```sh
-cd /Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/runs/run-N
+pilot="$(git rev-parse --show-toplevel)/experiments/retrieval-pilot"
+cd "$pilot/runs/run-N"
 command claudeplus --bare \
-  --settings /Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/isolation/settings-run-N.json \
-  --strict-mcp-config --mcp-config /Users/michael/Development/projects/leverframe/experiments/retrieval-pilot/isolation/mcp-run-N.json \
+  --settings "$pilot/isolation/settings-run-N.json" \
+  --strict-mcp-config --mcp-config "$pilot/isolation/mcp-run-N.json" \
   --disable-slash-commands --model luna --effort low --permission-mode acceptEdits
 ```
 
 - `command claudeplus` skips the shell function that adds `--dangerously-skip-permissions`.
 - `--bare` drops user hooks, plugins, auto-memory and CLAUDE.md discovery, so both arms get the same context.
 - `--strict-mcp-config --mcp-config` loads only the run's MCP file. A runs load the retrieval server with `alwaysLoad`, and B runs load an empty server list.
-- The settings file turns on the Bash sandbox with `failIfUnavailable` and without unsandboxed fallback. It denies Bash reads of `/Users/michael` except the run directory, and it blocks file-tool reads and writes outside the working directory. It also denies WebFetch and WebSearch.
+- The settings file turns on the Bash sandbox with `failIfUnavailable` and without unsandboxed fallback. It denies Bash reads of `$HOME` except the run directory, and it blocks file-tool reads and writes outside the working directory. It also denies WebFetch and WebSearch.
 - The Claude Code process and the retrieval server run outside the Bash sandbox, as the Claude Code sandboxing docs state. The file-tool rules and the server's `--workspace` scope keep them inside the run directory.
 
 After the start, check `/status` for Luna at low effort and `/mcp` for the expected server list before you paste prompt 1.
