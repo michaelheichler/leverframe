@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-from contextlib import contextmanager
 import fcntl
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import socket
@@ -11,23 +9,32 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Iterator, NamedTuple
 import urllib.error
 import urllib.parse
 import urllib.request
-
+from collections.abc import Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from http import HTTPStatus
+from pathlib import Path
+from typing import NamedTuple
 
 HOME_DIR = Path.home()
 APP_HOME = Path(os.environ.get("LEVERFRAME_HOME", HOME_DIR / ".leverframe")).expanduser()
-LEVERFRAME = Path(os.environ.get("CLAUDEPLUS_LEVERFRAME_PATH") or shutil.which("leverframe") or "leverframe")
+LEVERFRAME = Path(
+    os.environ.get("CLAUDEPLUS_LEVERFRAME_PATH") or shutil.which("leverframe") or "leverframe"
+)
 CLAUDE = Path(os.environ.get("CLAUDEPLUS_CLAUDE_PATH") or shutil.which("claude") or "claude")
 PROXY_KEYS = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy", "ALL_PROXY", "all_proxy")
 NO_PROXY_KEYS = ("NO_PROXY", "no_proxy")
 BACKEND_FLAGS = ("CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY")
 CREDENTIAL_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
-PINNED_SETTINGS_KEYS = (*PROXY_KEYS, "ANTHROPIC_BASE_URL", "NODE_EXTRA_CA_CERTS", "LEVERFRAME_CONTEXT_SELECTION_BASE_URL",
-                        "LEVERFRAME_CONTEXT_SELECTION_TOKEN", "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT")
+PINNED_SETTINGS_KEYS = (
+    *PROXY_KEYS, "ANTHROPIC_BASE_URL", "NODE_EXTRA_CA_CERTS",
+    "LEVERFRAME_CONTEXT_SELECTION_BASE_URL", "LEVERFRAME_CONTEXT_SELECTION_TOKEN",
+    "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT",
+)
 ANTHROPIC_ORIGIN = "https://api.anthropic.com"
+SESSION_SETTINGS = "claude-settings.json"
 
 
 class Proxy(NamedTuple):
@@ -36,16 +43,20 @@ class Proxy(NamedTuple):
     placeholder_key: str = ""
 
 
-def client_environment(inherited: dict, proxy: Proxy, bare: bool = False) -> dict:
+def client_environment(
+    inherited: Mapping[str, str], proxy: Proxy, *, bare: bool = False
+) -> dict[str, str]:
     env = dict(inherited)
     env.pop("CLAUDE_CODE_MAX_CONTEXT_TOKENS", None)
     for key in NO_PROXY_KEYS:
         env.pop(key, None)
-    env.update({key: proxy.url for key in PROXY_KEYS})
-    env.update({key: "0" for key in BACKEND_FLAGS})
+    env.update(dict.fromkeys(PROXY_KEYS, proxy.url))
+    env.update(dict.fromkeys(BACKEND_FLAGS, "0"))
     env["ANTHROPIC_BASE_URL"] = ANTHROPIC_ORIGIN
     env["NODE_EXTRA_CA_CERTS"] = proxy.ca_path
-    if bare and proxy.placeholder_key and not any(env.get(key, "").strip() for key in CREDENTIAL_KEYS):
+    if bare and proxy.placeholder_key and not any(
+        env.get(key, "").strip() for key in CREDENTIAL_KEYS
+    ):
         env["ANTHROPIC_API_KEY"] = proxy.placeholder_key
     env["CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT"] = "1"
     env.setdefault("ENABLE_TOOL_SEARCH", "auto")
@@ -56,7 +67,12 @@ def read_settings(value: str) -> dict:
     content = value if value.lstrip().startswith("{") else Path(value).expanduser().read_text()
     settings = json.loads(content)
     if not isinstance(settings, dict):
-        raise RuntimeError("Settings must be a JSON object")
+        raise TypeError("Settings must be a JSON object")
+    environment = settings.get("env", {})
+    if not isinstance(environment, dict):
+        raise TypeError("Settings env must be a JSON object")
+    if not all(isinstance(value, str) for value in environment.values()):
+        raise TypeError("Settings env values must be strings")
     return settings
 
 
@@ -80,8 +96,8 @@ def split_settings(arguments: list) -> tuple:
 def pinned_settings_env(settings: dict, env: dict) -> dict:
     settings_env = dict(settings.get("env", {}))
     settings_env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = ""
-    settings_env.update({key: "" for key in NO_PROXY_KEYS})
-    settings_env.update({key: "0" for key in BACKEND_FLAGS})
+    settings_env.update(dict.fromkeys(NO_PROXY_KEYS, ""))
+    settings_env.update(dict.fromkeys(BACKEND_FLAGS, "0"))
     settings_env.update({key: env[key] for key in PINNED_SETTINGS_KEYS if key in env})
     return settings_env
 
@@ -89,7 +105,7 @@ def pinned_settings_env(settings: dict, env: dict) -> dict:
 def claude_arguments(arguments: list, env: dict, log_dir: Path) -> list:
     remaining, settings = split_settings(arguments)
     settings["env"] = pinned_settings_env(settings, env)
-    path = log_dir / "claude-settings.json"
+    path = log_dir / SESSION_SETTINGS
     with open(path, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as output:
         json.dump(settings, output)
     return ["--settings", str(path), *remaining]
@@ -126,10 +142,10 @@ def stop_processes(processes: list) -> None:
 def responds(opener: urllib.request.OpenerDirector, url: str) -> bool:
     try:
         with opener.open(url, timeout=2) as response:
-            return response.status == 200
+            return response.status == HTTPStatus.OK
     except urllib.error.HTTPError as error:
         # Because the proxy demands its token, a 407 already proves that it listens.
-        return error.code == 407
+        return error.code == HTTPStatus.PROXY_AUTHENTICATION_REQUIRED
     except (urllib.error.URLError, TimeoutError):
         return False
 
@@ -144,7 +160,7 @@ def wait_ready(process: subprocess.Popen, url: str, log_path: Path) -> None:
     raise RuntimeError(f"Service failed to become ready. See {log_path}")
 
 
-def start_leverframe(env: dict, log_dir: Path, processes: list) -> tuple:
+def start_leverframe(env: Mapping[str, str], log_dir: Path, processes: list) -> tuple:
     port = free_port()
     env = dict(env)
     for key in (*PROXY_KEYS, "ANTHROPIC_BASE_URL"):
@@ -168,16 +184,18 @@ def start_leverframe(env: dict, log_dir: Path, processes: list) -> tuple:
 
 
 def main() -> int:
-    processes = []
+    processes: list[subprocess.Popen] = []
     log_root = HOME_DIR / ".local/state/claudeplus"
     log_root.mkdir(parents=True, exist_ok=True)
     log_dir = Path(tempfile.mkdtemp(prefix="session-", dir=log_root))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     signal.signal(signal.SIGHUP, lambda *_: sys.exit(129))
-    try:
+    with ExitStack() as cleanup:
+        cleanup.callback((log_dir / SESSION_SETTINGS).unlink, missing_ok=True)
+        cleanup.callback(stop_processes, processes)
         with startup_lock(log_root):
             proxy, runtime = start_leverframe(os.environ, log_dir, processes)
-        print(f"Session logs: {log_dir}", file=sys.stderr)
+        sys.stderr.write(f"Session logs: {log_dir}\n")
         arguments = sys.argv[1:]
         option_end = arguments.index("--") if "--" in arguments else len(arguments)
         env = client_environment(os.environ, proxy, bare="--bare" in arguments[:option_end])
@@ -187,13 +205,14 @@ def main() -> int:
         processes.append(child)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         return child.wait()
-    finally:
-        stop_processes(processes)
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (RuntimeError, OSError, ValueError, TypeError, KeyError, StopIteration, subprocess.SubprocessError) as error:
-        print(f"claudeplus: {error}", file=sys.stderr)
+    except (
+        RuntimeError, OSError, ValueError, TypeError, KeyError, StopIteration,
+        subprocess.SubprocessError,
+    ) as error:
+        sys.stderr.write(f"claudeplus: {error}\n")
         sys.exit(1)

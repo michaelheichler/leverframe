@@ -6,7 +6,13 @@ This changelog records notable changes to Leverframe.
 
 ## [Unreleased]
 
+## [0.5.14] - 2026-12-15
+
 ### Fixed
+
+- The claudeplus launcher removes the private settings file when the session ends or the client fails to start. Session logs remain available.
+- The launcher rejects settings where `env` is not a JSON object with string values.
+- The installation example now selects the current release.
 
 - A Google Antigravity CLI (agy) turn without an agy sign-in now fails at once with HTTP 403 and the message "The Antigravity CLI is not signed in on this host. Sign in to it there, then retry." Before, it failed with a retryable HTTP 502 "Antigravity request failed.", so Claude Code retried it 11 times for about three minutes. Leverframe detects the case by the JSON-RPC code -32000 that the agy ACP documentation defines for "Authentication required". It names no agy version. The status is 403 and not 401, because Claude Code retries every 401 and the account pool would block the agy account on a 401.
 
